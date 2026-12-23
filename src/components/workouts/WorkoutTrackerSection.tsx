@@ -35,6 +35,7 @@ import {
 import { useAccessibleModal } from '../../hooks/useAccessibleModal';
 import { EmptyStateCard, LoadingSkeleton } from '../common/StateFeedback';
 import WorkoutCompletionSummaryCard from './tools/WorkoutCompletionSummaryCard';
+import PostWorkoutNpsSurveyCard from '../feedback/PostWorkoutNpsSurveyCard';
 
 interface WorkoutTrackerSectionProps {
   routines: SharedRoutineDoc[];
@@ -62,6 +63,7 @@ interface WorkoutTrackerSectionProps {
   onDeleteLog: (logId: string) => Promise<void>;
   onSyncPending?: () => Promise<number>;
   onOpenFocusMode?: () => void;
+  onOpenFeedbackPage?: () => void;
 }
 
 const CATEGORIES: RoutineCategory[] = ['Kuvvet', 'Kardiyo', 'Isınma', 'Esneklik'];
@@ -82,6 +84,7 @@ export default function WorkoutTrackerSection({
   onDeleteLog,
   onSyncPending,
   onOpenFocusMode,
+  onOpenFeedbackPage,
 }: WorkoutTrackerSectionProps) {
   const { t } = useTranslation();
   const [showForm, setShowForm] = useState(false);
@@ -97,6 +100,10 @@ export default function WorkoutTrackerSection({
   );
   const [notes, setNotes] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [postWorkoutNps, setPostWorkoutNps] = useState<{
+    title: string;
+    category: RoutineCategory;
+  } | null>(null);
   const [historySummaryData, setHistorySummaryData] =
     useState<WorkoutSummaryCardData | null>(null);
   const summaryModalRef = useAccessibleModal({
@@ -138,19 +145,61 @@ export default function WorkoutTrackerSection({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSuccessMsg('');
+    const submittedTitle = routineTitle.trim();
+    const submittedCategory = category;
+    const submittedMuscle = muscleGroup;
+    const submittedSets = completedSets;
+    const submittedWeight = weightKg;
+    const submittedDuration = durationMin;
+    const submittedDate = performedDate;
+    const submittedNotes = notes.trim();
+
     const ok = await onAddLog({
       routineId: selectedRoutineId || undefined,
-      routineTitle,
-      category,
-      muscleGroup,
-      completedSets,
-      weightKg,
-      durationMin,
-      performedDate,
-      notes,
+      routineTitle: submittedTitle,
+      category: submittedCategory,
+      muscleGroup: submittedMuscle,
+      completedSets: submittedSets,
+      weightKg: submittedWeight,
+      durationMin: submittedDuration,
+      performedDate: submittedDate,
+      notes: submittedNotes,
     });
     if (ok) {
+      const est1Rm =
+        submittedWeight > 0
+          ? calculateOneRepMax(submittedWeight, 8).estimated1RM
+          : 0;
+      const generatedCard: WorkoutSummaryCardData = {
+        title: submittedTitle,
+        category: submittedCategory,
+        categoryLabel: t(`common.categories.${submittedCategory}`, {
+          defaultValue: submittedCategory,
+        }),
+        muscleGroup: submittedMuscle,
+        muscleLabel: t(`common.muscles.${submittedMuscle}`, {
+          defaultValue: submittedMuscle,
+        }),
+        performedDate: submittedDate,
+        durationMin: submittedDuration,
+        completedSets: submittedSets,
+        totalVolumeKg: Math.round(
+          (Number(submittedSets) || 1) * (Number(submittedWeight) || 0) * 8
+        ),
+        heaviestWeightKg: submittedWeight,
+        bestEstimated1RM: est1Rm,
+        supersetCount: 0,
+        dropsetCount: 0,
+        weeklyStreak: Math.max(1, stats.weeklyStreak),
+        highlightLines: submittedNotes ? [submittedNotes] : [],
+        notes: submittedNotes || undefined,
+      };
       setSuccessMsg(t('workouts.tracker.logAdded'));
+      setHistorySummaryData(generatedCard);
+      setPostWorkoutNps({
+        title: submittedTitle,
+        category: submittedCategory,
+      });
       setRoutineTitle('');
       setSelectedRoutineId('');
       setNotes('');
@@ -293,6 +342,16 @@ export default function WorkoutTrackerSection({
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
+      )}
+
+      {postWorkoutNps && (
+        <PostWorkoutNpsSurveyCard
+          compact
+          workoutTitle={postWorkoutNps.title}
+          workoutCategory={postWorkoutNps.category}
+          onDismiss={() => setPostWorkoutNps(null)}
+          onOpenFeedbackBox={onOpenFeedbackPage}
+        />
       )}
 
       {/* Yeni Antrenman Tamamlama Kaydı Formu */}
@@ -630,13 +689,14 @@ export default function WorkoutTrackerSection({
                           notes: item.notes,
                         });
                       }}
-                      className="p-1.5 rounded-lg text-[#94a3b8] hover:text-[#00ff66] hover:bg-[#00ff66]/10 transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-[#00ff66]/30 text-[#00ff66] hover:bg-[#00ff66]/10 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
                       aria-label={t('workouts.tracker.viewSummaryCardAria', {
                         title: item.routineTitle,
                       })}
                       title={t('workouts.card.summaryCardBtn')}
                     >
-                      <Share2 className="w-4 h-4" />
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Story / PNG</span>
                     </button>
 
                     <button

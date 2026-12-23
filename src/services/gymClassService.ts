@@ -1,7 +1,11 @@
 import type { User } from 'firebase/auth';
 import {
+  collection,
   deleteDoc,
   doc,
+  getDocs,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -9,13 +13,36 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  ClassWaitlistDoc,
   GroupClassCategory,
   GroupClassDoc,
+  GymCheckInDoc,
   GymDayOfWeek,
   LevelType,
 } from '../types/fitness';
 import { addDaysToDateStr, getTurkeyDateStr } from '../utils/membershipHelpers';
+import { computeQrOccupancySnapshotFromCheckIns } from '../utils/liveOccupancyForecast';
 import { recordGymCheckIn } from './membershipService';
+
+export function sortWaitlistQueueFifo(entries: ClassWaitlistDoc[]): ClassWaitlistDoc[] {
+  return [...entries].sort((a, b) => {
+    const aSec = a.joinedAt?.seconds ?? Number.MAX_SAFE_INTEGER;
+    const bSec = b.joinedAt?.seconds ?? Number.MAX_SAFE_INTEGER;
+    if (aSec !== bSec) return aSec - bSec;
+    return a.userId.localeCompare(b.userId);
+  });
+}
+
+export function getWaitlistPosition(
+  entries: ClassWaitlistDoc[],
+  userId: string
+): number | null {
+  const active = sortWaitlistQueueFifo(
+    entries.filter((e) => e.status === 'bekliyor' || e.status === 'kontenjan_açıldı')
+  );
+  const idx = active.findIndex((e) => e.userId === userId);
+  return idx >= 0 ? idx + 1 : null;
+}
 
 export const DEFAULT_OCCUPANCY_MAX_CAPACITY = 80;
 
@@ -296,8 +323,31 @@ export async function enrollInGroupClass(
 
 export async function cancelGroupClassBooking(
   classItem: GroupClassDoc,
-  userId: string
-): Promise<void> {
+  userId: string,
+  actorName: string = 'Akın Fitness Ders Programı'
+): Promise<{ notifiedWaiterName?: string }> {
+  // Boşalan kontenjan için yedek listesindeki ilk kişiyi kontrol et (FIFO)
+  let nextWaiter: ClassWaitlistDoc | null = null;
+  try {
+    const waitlistSnap = await getDocs(
+      query(collection(db, 'groupClasses', classItem.id, 'waitlist'), limit(60))
+    );
+    const entries: ClassWaitlistDoc[] = [];
+    waitlistSnap.forEach((d) => {
+      entries.push({
+        id: d.id,
+        ...(d.data() as Omit<ClassWaitlistDoc, 'id'>),
+      });
+    });
+    const waitingFifo = sortWaitlistQueueFifo(entries).filter(
+      (entry) => entry.status === 'bekliyor' && entry.userId !== userId
+    );
+    nextWaiter = waitingFifo[0] ?? null;
+  } catch {
+    // Yedek listesi okunamazsa yalnızca iptali gerçekleştir
+    nextWaiter = null;
+  }
+
   const batch = writeBatch(db);
   const bookingRef = doc(db, 'groupClasses', classItem.id, 'bookings', userId);
   const classRef = doc(db, 'groupClasses', classItem.id);
@@ -308,8 +358,43 @@ export async function cancelGroupClassBooking(
     updatedAt: serverTimestamp(),
   });
 
+  if (nextWaiter) {
+    const waiterRef = doc(
+      db,
+      'groupClasses',
+      classItem.id,
+      'waitlist',
+      nextWaiter.userId
+    );
+    batch.update(waiterRef, {
+      status: 'kontenjan_açıldı',
+      notifiedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const notifId = `wl_${classItem.id.slice(0, 40)}_${Date.now()}`;
+    const notifRef = doc(db, 'users', nextWaiter.userId, 'notifications', notifId);
+    batch.set(notifRef, {
+      userId: nextWaiter.userId,
+      senderId: userId,
+      senderName: actorName.trim().slice(0, 100) || 'Akın Fitness Ders Programı',
+      type: 'class_waitlist',
+      title: `Kontenjan Açıldı: ${classItem.title}`.slice(0, 120),
+      message: `${classItem.dayOfWeek} ${classItem.startTime} (${classItem.studioRoom}) dersi için boş yer açıldı! Ders Programı sayfasından tek tıkla kaydınızı tamamlayabilirsiniz.`.slice(
+        0,
+        500
+      ),
+      actionView: 'classes',
+      relatedId: classItem.id,
+      isRead: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
   try {
     await batch.commit();
+    return { notifiedWaiterName: nextWaiter?.memberName };
   } catch (error) {
     handleFirestoreError(
       error,
@@ -318,6 +403,264 @@ export async function cancelGroupClassBooking(
     );
     throw error;
   }
+}
+
+export async function joinClassWaitlist(
+  classItem: GroupClassDoc,
+  user: User,
+  memberName: string
+): Promise<void> {
+  if (!classItem.isActive) {
+    throw new Error('Bu grup dersi şu an aktif değildir.');
+  }
+  if (classItem.enrolledCount < classItem.capacity) {
+    throw new Error('Bu derste boş kontenjan bulunuyor; doğrudan kayıt olabilirsiniz.');
+  }
+
+  const batch = writeBatch(db);
+  const waitlistRef = doc(db, 'groupClasses', classItem.id, 'waitlist', user.uid);
+  const classRef = doc(db, 'groupClasses', classItem.id);
+  const currentWaitlistCount = Math.max(0, classItem.waitlistCount ?? 0);
+
+  batch.set(waitlistRef, {
+    classId: classItem.id,
+    classTitle: classItem.title.slice(0, 100),
+    userId: user.uid,
+    memberName: memberName.trim().slice(0, 100) || 'Üye',
+    status: 'bekliyor',
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(classRef, {
+    waitlistCount: currentWaitlistCount + 1,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `groupClasses/${classItem.id}/waitlist/${user.uid}`
+    );
+    throw error;
+  }
+}
+
+export async function leaveClassWaitlist(
+  classItem: GroupClassDoc,
+  userId: string
+): Promise<void> {
+  const batch = writeBatch(db);
+  const waitlistRef = doc(db, 'groupClasses', classItem.id, 'waitlist', userId);
+  const classRef = doc(db, 'groupClasses', classItem.id);
+  const currentWaitlistCount = Math.max(1, classItem.waitlistCount ?? 1);
+
+  batch.delete(waitlistRef);
+  batch.update(classRef, {
+    waitlistCount: Math.max(0, currentWaitlistCount - 1),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `groupClasses/${classItem.id}/waitlist/${userId}`
+    );
+    throw error;
+  }
+}
+
+export async function claimWaitlistSpot(
+  classItem: GroupClassDoc,
+  user: User,
+  memberName: string
+): Promise<void> {
+  if (!classItem.isActive) {
+    throw new Error('Bu grup dersi şu an aktif değildir.');
+  }
+  if (classItem.enrolledCount >= classItem.capacity) {
+    throw new Error('Kontenjan yeniden doldu; yedek sıranız korunuyor.');
+  }
+
+  const batch = writeBatch(db);
+  const waitlistRef = doc(db, 'groupClasses', classItem.id, 'waitlist', user.uid);
+  const bookingRef = doc(db, 'groupClasses', classItem.id, 'bookings', user.uid);
+  const classRef = doc(db, 'groupClasses', classItem.id);
+  const nextWaitlistCount = Math.max(0, (classItem.waitlistCount ?? 1) - 1);
+
+  batch.delete(waitlistRef);
+  batch.set(bookingRef, {
+    classId: classItem.id,
+    classTitle: classItem.title.slice(0, 100),
+    userId: user.uid,
+    memberName: memberName.trim().slice(0, 100) || 'Üye',
+    status: 'kayıtlı',
+    bookedAt: serverTimestamp(),
+  });
+  batch.update(classRef, {
+    enrolledCount: classItem.enrolledCount + 1,
+    waitlistCount: nextWaitlistCount,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `groupClasses/${classItem.id}/bookings/${user.uid}`
+    );
+    throw error;
+  }
+}
+
+export async function notifyWaitlistMemberSpotOpen(params: {
+  classItem: GroupClassDoc;
+  waiter: ClassWaitlistDoc;
+  actorUser: User;
+  actorName: string;
+}): Promise<void> {
+  const { classItem, waiter, actorUser, actorName } = params;
+  const batch = writeBatch(db);
+  const waiterRef = doc(db, 'groupClasses', classItem.id, 'waitlist', waiter.userId);
+  const notifId = `wl_${classItem.id.slice(0, 40)}_${Date.now()}`;
+  const notifRef = doc(db, 'users', waiter.userId, 'notifications', notifId);
+
+  batch.update(waiterRef, {
+    status: 'kontenjan_açıldı',
+    notifiedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(notifRef, {
+    userId: waiter.userId,
+    senderId: actorUser.uid,
+    senderName: actorName.trim().slice(0, 100) || 'Akın Fitness Yönetimi',
+    type: 'class_waitlist',
+    title: `Kontenjan Açıldı: ${classItem.title}`.slice(0, 120),
+    message: `${classItem.dayOfWeek} ${classItem.startTime} (${classItem.studioRoom}) grup dersi için yedek sıranız geldi. Hemen kaydınızı onaylayın!`.slice(
+      0,
+      500
+    ),
+    actionView: 'classes',
+    relatedId: classItem.id,
+    isRead: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `groupClasses/${classItem.id}/waitlist/${waiter.userId}`
+    );
+    throw error;
+  }
+}
+
+export async function promoteWaitlistMemberAdmin(params: {
+  classItem: GroupClassDoc;
+  waiter: ClassWaitlistDoc;
+  actorUser: User;
+  actorName: string;
+}): Promise<void> {
+  const { classItem, waiter, actorUser, actorName } = params;
+  if (classItem.enrolledCount >= classItem.capacity) {
+    throw new Error('Terfi ettirmek için önce ders kapasitesini artırın veya boş kontenjan açın.');
+  }
+
+  const batch = writeBatch(db);
+  const bookingRef = doc(db, 'groupClasses', classItem.id, 'bookings', waiter.userId);
+  const waiterRef = doc(db, 'groupClasses', classItem.id, 'waitlist', waiter.userId);
+  const classRef = doc(db, 'groupClasses', classItem.id);
+  const notifId = `wlp_${classItem.id.slice(0, 36)}_${Date.now()}`;
+  const notifRef = doc(db, 'users', waiter.userId, 'notifications', notifId);
+
+  batch.set(bookingRef, {
+    classId: classItem.id,
+    classTitle: classItem.title.slice(0, 100),
+    userId: waiter.userId,
+    memberName: waiter.memberName.trim().slice(0, 100) || 'Üye',
+    status: 'kayıtlı',
+    bookedAt: serverTimestamp(),
+  });
+  batch.delete(waiterRef);
+  batch.update(classRef, {
+    enrolledCount: classItem.enrolledCount + 1,
+    waitlistCount: Math.max(0, (classItem.waitlistCount ?? 1) - 1),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(notifRef, {
+    userId: waiter.userId,
+    senderId: actorUser.uid,
+    senderName: actorName.trim().slice(0, 100) || 'Akın Fitness Yönetimi',
+    type: 'class_waitlist',
+    title: `Yedekten Kesin Kayda Alındınız: ${classItem.title}`.slice(0, 120),
+    message: `${classItem.dayOfWeek} ${classItem.startTime} (${classItem.studioRoom}) dersinde boşalan kontenjana sıranız gereği doğrudan kaydedildiniz.`.slice(
+      0,
+      500
+    ),
+    actionView: 'classes',
+    relatedId: classItem.id,
+    isRead: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `groupClasses/${classItem.id}/bookings/${waiter.userId}`
+    );
+    throw error;
+  }
+}
+
+export async function notifyNextWaitersForOpenSpots(params: {
+  classItem: GroupClassDoc;
+  openSpots: number;
+  actorUser: User;
+  actorName: string;
+}): Promise<number> {
+  const { classItem, openSpots, actorUser, actorName } = params;
+  if (openSpots <= 0) return 0;
+
+  const snap = await getDocs(
+    query(collection(db, 'groupClasses', classItem.id, 'waitlist'), limit(60))
+  );
+  const entries: ClassWaitlistDoc[] = [];
+  snap.forEach((d) => {
+    entries.push({
+      id: d.id,
+      ...(d.data() as Omit<ClassWaitlistDoc, 'id'>),
+    });
+  });
+
+  const candidates = sortWaitlistQueueFifo(entries)
+    .filter((e) => e.status === 'bekliyor')
+    .slice(0, openSpots);
+
+  for (const waiter of candidates) {
+    await notifyWaitlistMemberSpotOpen({
+      classItem,
+      waiter,
+      actorUser,
+      actorName,
+    });
+  }
+  return candidates.length;
 }
 
 export async function markClassBookingAttended(params: {
@@ -355,15 +698,67 @@ export async function saveGymOccupancyAdmin(params: {
   const safeCurrent = Math.max(0, Math.min(safeMax, Math.round(params.currentCount)));
   const path = 'gymStatus/occupancy';
   try {
-    await setDoc(doc(db, 'gymStatus', 'occupancy'), {
-      currentCount: safeCurrent,
-      maxCapacity: safeMax,
-      peakHoursNote: (params.peakHoursNote || '').trim().slice(0, 160),
-      updatedBy: params.adminName.trim().slice(0, 100) || 'Yönetici',
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'gymStatus', 'occupancy'),
+      {
+        currentCount: safeCurrent,
+        maxCapacity: safeMax,
+        sourceMode: 'manual',
+        peakHoursNote: (params.peakHoursNote || '').trim().slice(0, 160),
+        updatedBy: params.adminName.trim().slice(0, 100) || 'Yönetici',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
     throw error;
   }
 }
+
+export async function syncGymOccupancyFromQrCheckInsAdmin(params: {
+  checkIns: GymCheckInDoc[];
+  maxCapacity: number;
+  peakHoursNote?: string;
+  adminName: string;
+}): Promise<{
+  currentCount: number;
+  todayQrCheckIns: number;
+  totalHourlySamples: number;
+}> {
+  const safeMax = Math.max(10, Math.min(500, Math.round(params.maxCapacity || 80)));
+  const snapshot = computeQrOccupancySnapshotFromCheckIns(params.checkIns, safeMax);
+  const path = 'gymStatus/occupancy';
+  const payload: Record<string, unknown> = {
+    currentCount: snapshot.currentCount,
+    maxCapacity: safeMax,
+    todayDate: snapshot.todayDate,
+    todayQrCheckIns: snapshot.todayQrCheckIns,
+    activeQrSessions: snapshot.activeQrSessions,
+    hourlyCounts: snapshot.hourlyCounts,
+    sourceMode: 'qr_live',
+    peakHoursNote: (params.peakHoursNote || '').trim().slice(0, 160),
+    updatedBy: params.adminName.trim().slice(0, 100) || 'QR Canlı Senkron',
+    updatedAt: serverTimestamp(),
+  };
+  if (snapshot.lastQrEventAt) {
+    payload.lastQrEventAt = snapshot.lastQrEventAt;
+  }
+
+  try {
+    await setDoc(doc(db, 'gymStatus', 'occupancy'), payload);
+    const totalHourlySamples = Object.values(snapshot.hourlyCounts).reduce(
+      (sum, v) => sum + v,
+      0
+    );
+    return {
+      currentCount: snapshot.currentCount,
+      todayQrCheckIns: snapshot.todayQrCheckIns,
+      totalHourlySamples,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+

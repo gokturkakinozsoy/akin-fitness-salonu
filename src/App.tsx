@@ -29,6 +29,7 @@ import { routeLoaders } from './utils/routePrefetch';
 import HeroSection from './components/landing/HeroSection';
 import EquipmentGuideSection from './components/landing/EquipmentGuideSection';
 import SalonExperienceSection from './components/landing/SalonExperienceSection';
+import ContentAndTourPreviewSection from './components/landing/ContentAndTourPreviewSection';
 import FaqSection from './components/landing/FaqSection';
 
 const LoginPage = lazy(routeLoaders.login);
@@ -46,6 +47,12 @@ const TrainerPanelPage = lazy(routeLoaders['trainer-panel']);
 const MembershipPage = lazy(routeLoaders.membership);
 const ClassesPage = lazy(routeLoaders.classes);
 const KvkkPage = lazy(routeLoaders.kvkk);
+const BlogPage = lazy(routeLoaders.blog);
+const FaqPage = lazy(routeLoaders.faq);
+const GalleryPage = lazy(routeLoaders.gallery);
+const VirtualTourPage = lazy(routeLoaders['virtual-tour']);
+const LocalSeoPage = lazy(routeLoaders['local-seo']);
+const FeedbackPage = lazy(routeLoaders.feedback);
 const AiRoutineGeneratorModal = lazy(routeLoaders['ai-modal']);
 
 function RouteLoadingFallback() {
@@ -189,6 +196,7 @@ function AppShell() {
                   <HeroSection />
                   <EquipmentGuideSection />
                   <SalonExperienceSection />
+                  <ContentAndTourPreviewSection />
                   <FaqSection />
                 </main>
               }
@@ -201,6 +209,26 @@ function AppShell() {
             <Route path="/on-kayit" element={<PreRegistrationPage />} />
             <Route path="/beslenme" element={<NutritionPage />} />
             <Route path="/kvkk" element={<KvkkPage />} />
+            <Route path="/blog" element={<BlogPage />} />
+            <Route path="/blog/:slug" element={<BlogPage />} />
+            <Route path="/sss" element={<FaqPage />} />
+            <Route path="/galeri" element={<GalleryPage />} />
+            <Route path="/sanal-tur" element={<VirtualTourPage />} />
+            <Route path="/geri-bildirim" element={<FeedbackPage />} />
+            <Route path="/kadikoy-fitness-salonu" element={<LocalSeoPage />} />
+            <Route
+              path="/bagdat-caddesi-spor-salonu"
+              element={<LocalSeoPage />}
+            />
+            <Route
+              path="/atasehir-fitness-salonu"
+              element={<LocalSeoPage />}
+            />
+            <Route
+              path="/uskudar-fitness-salonu"
+              element={<LocalSeoPage />}
+            />
+            <Route path="/besiktas-spor-salonu" element={<LocalSeoPage />} />
 
             <Route
               path="/antrenmanlarim"

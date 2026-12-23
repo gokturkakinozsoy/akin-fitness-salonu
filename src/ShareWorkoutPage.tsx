@@ -3,7 +3,7 @@ import type { User } from 'firebase/auth';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { ArrowLeft, Check, FileText, Send, Sparkles } from 'lucide-react';
+import { ArrowLeft, Check, Copy, FileText, Gift, Send, Sparkles } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { db } from './firebase';
@@ -11,6 +11,7 @@ import { useAuth } from './contexts/AuthContext';
 import { useGymStatus } from './contexts/GymStatusContext';
 import type {
   GoalId,
+  ReferralCodeDoc,
   RoutineCategory,
   RoutineStatus,
 } from './types/fitness';
@@ -18,6 +19,10 @@ import {
   SharedRoutineFormSchema,
   type SharedRoutineFormValues,
 } from '../shared/schemas/workoutSchemas';
+import {
+  buildReferralShareLinks,
+  getOrCreateMemberReferralCode,
+} from './services/referralService';
 import RoutineCategoryGoalSelector from './components/share/RoutineCategoryGoalSelector';
 import RoutineEquipmentPicker from './components/share/RoutineEquipmentPicker';
 import RoutineStepsEditor from './components/share/RoutineStepsEditor';
@@ -52,6 +57,34 @@ function ShareWorkoutContent({ user }: { user: User }) {
   const [successMessage, setSuccessMessage] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [myReferral, setMyReferral] = useState<ReferralCodeDoc | null>(null);
+  const [copiedRefLink, setCopiedRefLink] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const displayName =
+      user.displayName || user.email?.split('@')[0] || 'Üye';
+    void getOrCreateMemberReferralCode(user.uid, displayName).then((docRes) => {
+      if (active && docRes) {
+        setMyReferral(docRes);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user.uid, user.displayName, user.email]);
+
+  const handleCopyReferralLink = async () => {
+    if (!myReferral) return;
+    const { registerLink } = buildReferralShareLinks(myReferral.code);
+    try {
+      await navigator.clipboard.writeText(registerLink);
+      setCopiedRefLink(true);
+      setTimeout(() => setCopiedRefLink(false), 2000);
+    } catch {
+      // ignore clipboard restriction
+    }
+  };
 
   const {
     register,
@@ -522,6 +555,53 @@ function ShareWorkoutContent({ user }: { user: User }) {
             </button>
           </div>
         </div>
+
+        {myReferral && (
+          <div
+            data-testid="share-page-referral-bar"
+            className="mt-6 bg-[#1a1d20] border border-white/[0.08] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-[#00ff66] inline-flex items-center gap-1.5">
+                <Gift className="w-3.5 h-3.5" />
+                <span>Antrenman Arkadaşını Getir · İki Tarafa da +30 Gün Hediye</span>
+              </p>
+              <p className="text-xs text-[#94a3b8]">
+                Programını paylaşırken kişisel davet kodun{' '}
+                <span className="font-mono font-semibold text-[#e2e8f0]">
+                  {myReferral.code}
+                </span>{' '}
+                ile arkadaşını da davet et; ilk üyeliğinde hem ona %{myReferral.friendDiscountPct} indirim hem de sana +1 ay hediye tanımlansın.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleCopyReferralLink()}
+                className="px-3.5 py-2 rounded-lg bg-[#00ff66] text-[#121416] text-xs font-semibold hover:bg-[#00e65c] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedRefLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Link Kopyalandı</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Davet Linkini Kopyala</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/uyelik')}
+                className="px-3.5 py-2 rounded-lg bg-[#121416] border border-white/[0.1] text-xs font-semibold text-[#e2e8f0] hover:border-[#00ff66] transition-colors cursor-pointer"
+              >
+                Detaylar
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

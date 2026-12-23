@@ -51,6 +51,9 @@ export type AdminTabType =
   | 'qr-checkins'
   | 'classes'
   | 'trainers'
+  | 'staff-shifts'
+  | 'inventory'
+  | 'churn-nps'
   | 'ai-stats'
   | 'backup'
   | 'audit-logs';

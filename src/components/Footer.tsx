@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import KvkkPolicyModal from './legal/KvkkPolicyModal';
@@ -17,7 +17,8 @@ export default function Footer() {
     <footer className="bg-[#121416] border-t border-white/[0.07] py-12 text-sm text-[#94a3b8]">
       <div className="max-w-[1200px] mx-auto px-6">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-10 pb-8 border-b border-white/[0.07]">
-          <div className="md:col-span-8 space-y-4">
+          {/* Brand Column */}
+          <div className="md:col-span-4 space-y-4">
             <div className="font-display text-2xl font-bold text-[#e2e8f0] tracking-wide">
               {t('brand.name')}
             </div>
@@ -30,27 +31,12 @@ export default function Footer() {
             </div>
           </div>
 
-          <div className="md:col-span-4 space-y-2.5">
+          {/* Quick Menu */}
+          <div className="md:col-span-2 space-y-2.5">
             <div className="text-xs font-semibold text-[#e2e8f0] mb-3">
               {t('footer.quickMenu')}
             </div>
             <ul className="space-y-2 text-sm">
-              <li>
-                <a
-                  href="#alet-rehberi"
-                  className="hover:text-[#00ff66] transition-colors"
-                >
-                  {t('footer.equipmentGuide')}
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#yol-haritasi"
-                  className="hover:text-[#00ff66] transition-colors"
-                >
-                  {t('footer.salonExperience')}
-                </a>
-              </li>
               <li>
                 <button
                   type="button"
@@ -82,12 +68,14 @@ export default function Footer() {
                 </button>
               </li>
               <li>
-                <a
-                  href="#sss"
-                  className="hover:text-[#00ff66] transition-colors"
+                <button
+                  type="button"
+                  onClick={() => navigate('/beslenme')}
+                  {...getPrefetchHandlers('nutrition')}
+                  className="hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
-                  {t('footer.faq')}
-                </a>
+                  {t('nav.nutrition')}
+                </button>
               </li>
               <li>
                 <button
@@ -98,6 +86,114 @@ export default function Footer() {
                 >
                   {t('footer.preRegister')}
                 </button>
+              </li>
+            </ul>
+          </div>
+
+          {/* Content, Tour & Feedback */}
+          <div className="md:col-span-3 space-y-2.5">
+            <div className="text-xs font-semibold text-[#e2e8f0] mb-3">
+              İçerik, Tur &amp; Üye Sesi
+            </div>
+            <ul className="space-y-2 text-sm">
+              <li>
+                <Link
+                  to="/blog"
+                  {...getPrefetchHandlers('blog')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Blog (Beslenme &amp; Antrenman)
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/sanal-tur"
+                  {...getPrefetchHandlers('virtual-tour')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  360° İnteraktif Sanal Tur
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/galeri"
+                  {...getPrefetchHandlers('gallery')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Salon Galerisi
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/sss"
+                  {...getPrefetchHandlers('faq')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Sıkça Sorulan Sorular (SSS)
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/geri-bildirim"
+                  {...getPrefetchHandlers('feedback')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Şikâyet, Öneri &amp; NPS Kutusu
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Istanbul Local SEO Pages */}
+          <div className="md:col-span-3 space-y-2.5">
+            <div className="text-xs font-semibold text-[#e2e8f0] mb-3">
+              İstanbul Bölge Rehberleri
+            </div>
+            <ul className="space-y-2 text-sm">
+              <li>
+                <Link
+                  to="/kadikoy-fitness-salonu"
+                  {...getPrefetchHandlers('local-seo')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Kadıköy Fitness Salonu
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/bagdat-caddesi-spor-salonu"
+                  {...getPrefetchHandlers('local-seo')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Bağdat Caddesi Spor Salonu
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/atasehir-fitness-salonu"
+                  {...getPrefetchHandlers('local-seo')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Ataşehir Fitness Salonu
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/uskudar-fitness-salonu"
+                  {...getPrefetchHandlers('local-seo')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Üsküdar &amp; Acıbadem Fitness
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/besiktas-spor-salonu"
+                  {...getPrefetchHandlers('local-seo')}
+                  className="hover:text-[#00ff66] transition-colors"
+                >
+                  Beşiktaş – Kadıköy Spor Salonu
+                </Link>
               </li>
             </ul>
           </div>

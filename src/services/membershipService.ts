@@ -8,15 +8,23 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  BillingTaxInfo,
   CheckInEntryMethod,
+  InstallmentCount,
   MembershipPackageDoc,
   MembershipPackageId,
   MembershipPaymentDoc,
   MembershipStatus,
+  OnlinePaymentProvider,
   PaymentMethod,
   PaymentProviderMode,
+  PricingTier,
   UserMembershipDoc,
 } from '../types/fitness';
+import {
+  buildEArchiveInvoiceMetadata,
+  clampInstallmentCount,
+} from '../../shared/pricing/membershipPricing';
 import {
   buildMemberQrValue,
   computeRenewalPeriod,
@@ -24,6 +32,10 @@ import {
   getTurkeyDateStr,
   getTurkeyTimeStr,
 } from '../utils/membershipHelpers';
+import {
+  clampHourKey,
+  sanitizeHourlyCountsMap,
+} from '../utils/liveOccupancyForecast';
 import { buildReceiptNumber } from '../utils/paymentReceiptPdf';
 
 export interface PosPaymentMetadata {
@@ -32,6 +44,24 @@ export interface PosPaymentMetadata {
   receiptNumber?: string;
   cardLast4?: string;
   cardBrand?: string;
+  providerSubscriptionId?: string;
+  eArchiveInvoiceNo?: string;
+  eArchiveEttn?: string;
+}
+
+export interface MembershipCheckoutPricingOptions {
+  netAmountTry?: number;
+  originalAmountTry?: number;
+  discountAmountTry?: number;
+  couponCode?: string;
+  pricingTier?: PricingTier;
+  referralCodeUsed?: string;
+  autoRenew?: boolean;
+  subscriptionProvider?: OnlinePaymentProvider;
+  installmentCount?: InstallmentCount;
+  monthlyInstallmentTry?: number;
+  bonusDays?: number;
+  billingTaxInfo?: BillingTaxInfo;
 }
 
 export interface PurchaseMembershipInput {
@@ -42,6 +72,18 @@ export interface PurchaseMembershipInput {
   existingMembership: UserMembershipDoc | null;
   reviewedByAdminName?: string;
   posMeta?: PosPaymentMetadata;
+  pricingOptions?: MembershipCheckoutPricingOptions;
+}
+
+function addDaysIso(isoDate: string, days: number): string {
+  if (!days || days <= 0) return isoDate;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  const ny = dt.getUTCFullYear();
+  const nm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const nd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
 }
 
 export async function purchaseOrRenewMembership({
@@ -52,6 +94,7 @@ export async function purchaseOrRenewMembership({
   existingMembership,
   reviewedByAdminName,
   posMeta,
+  pricingOptions,
 }: PurchaseMembershipInput): Promise<{
   startDate: string;
   endDate: string;
@@ -60,11 +103,50 @@ export async function purchaseOrRenewMembership({
 }> {
   const safeName = memberName.trim().slice(0, 100) || 'Üye';
   const todayStr = getTurkeyDateStr();
-  const { startDate, endDate, transactionType } = computeRenewalPeriod(
+  const computedPeriod = computeRenewalPeriod(
     existingMembership,
     selectedPackage.durationMonths,
     todayStr
   );
+  const bonusDays = Math.max(0, Math.round(pricingOptions?.bonusDays || 0));
+  const startDate = computedPeriod.startDate;
+  const endDate =
+    bonusDays > 0
+      ? addDaysIso(computedPeriod.endDate, bonusDays)
+      : computedPeriod.endDate;
+  const transactionType = computedPeriod.transactionType;
+
+  const originalAmountTry = Math.max(
+    0,
+    Math.round(pricingOptions?.originalAmountTry ?? selectedPackage.priceTry)
+  );
+  const netAmountTry = Math.max(
+    0,
+    Math.round(pricingOptions?.netAmountTry ?? selectedPackage.priceTry)
+  );
+  const discountAmountTry = Math.max(
+    0,
+    Math.round(
+      pricingOptions?.discountAmountTry ??
+        Math.max(0, originalAmountTry - netAmountTry)
+    )
+  );
+  const pricingTier: PricingTier = pricingOptions?.pricingTier || 'standart';
+  const autoRenew = Boolean(pricingOptions?.autoRenew);
+  const subscriptionProvider: OnlinePaymentProvider | undefined =
+    pricingOptions?.subscriptionProvider ||
+    (posMeta?.paymentProvider === 'stripe' || posMeta?.paymentProvider === 'iyzico'
+      ? posMeta.paymentProvider
+      : undefined);
+  const installmentCount = clampInstallmentCount(
+    pricingOptions?.installmentCount,
+    netAmountTry
+  );
+  const monthlyInstallmentTry =
+    pricingOptions?.monthlyInstallmentTry ??
+    (installmentCount > 1
+      ? Math.round((netAmountTry / installmentCount) * 100) / 100
+      : netAmountTry);
 
   const membershipRef = doc(db, 'users', userId, 'memberships', 'current');
   const paymentId = `pay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -72,17 +154,46 @@ export async function purchaseOrRenewMembership({
 
   const batch = writeBatch(db);
 
+  const sharedBillingFields: Record<string, unknown> = {
+    autoRenew,
+    billingStatus: 'aktif',
+    installmentCount,
+    pricingTier,
+    failedPaymentCount: 0,
+    lastPaymentFailureReason: '',
+    lastPaymentFailureAt: '',
+    renewalGraceUntil: '',
+    nextBillingDate: autoRenew ? endDate : '',
+    referralBonusDaysEarned:
+      (existingMembership?.referralBonusDaysEarned || 0) + bonusDays,
+  };
+  if (subscriptionProvider) {
+    sharedBillingFields.subscriptionProvider = subscriptionProvider;
+  }
+  if (posMeta?.providerSubscriptionId) {
+    sharedBillingFields.providerSubscriptionId =
+      posMeta.providerSubscriptionId.slice(0, 128);
+  }
+  if (pricingOptions?.couponCode) {
+    sharedBillingFields.couponCode = pricingOptions.couponCode.slice(0, 32);
+  }
+  if (pricingOptions?.referralCodeUsed) {
+    sharedBillingFields.referralCodeUsed =
+      pricingOptions.referralCodeUsed.slice(0, 32);
+  }
+
   if (existingMembership) {
     const updatePayload: Record<string, unknown> = {
       packageId: selectedPackage.packageId,
       packageName: selectedPackage.name.slice(0, 80),
       durationMonths: selectedPackage.durationMonths,
-      priceTry: selectedPackage.priceTry,
+      priceTry: netAmountTry,
       startDate,
       endDate,
       status: 'aktif',
       frozenAt: '',
       freezeReason: '',
+      ...sharedBillingFields,
       updatedAt: serverTimestamp(),
     };
     if (reviewedByAdminName) {
@@ -96,12 +207,13 @@ export async function purchaseOrRenewMembership({
       packageId: selectedPackage.packageId,
       packageName: selectedPackage.name.slice(0, 80),
       durationMonths: selectedPackage.durationMonths,
-      priceTry: selectedPackage.priceTry,
+      priceTry: netAmountTry,
       startDate,
       endDate,
       status: 'aktif',
       frozenAt: '',
       freezeReason: '',
+      ...sharedBillingFields,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -125,6 +237,14 @@ export async function purchaseOrRenewMembership({
       paidDate: todayStr,
       periodStart,
     });
+  const eArchiveMeta = buildEArchiveInvoiceMetadata(
+    posMeta?.providerTransactionId || paymentId,
+    todayStr
+  );
+  const eArchiveInvoiceNo =
+    posMeta?.eArchiveInvoiceNo?.slice(0, 32) || eArchiveMeta.eArchiveInvoiceNo;
+  const eArchiveEttn =
+    posMeta?.eArchiveEttn?.slice(0, 64) || eArchiveMeta.eArchiveEttn;
   const paymentProvider: PaymentProviderMode = posMeta?.paymentProvider || 'manual';
 
   const paymentWritePayload: Record<string, unknown> = {
@@ -133,7 +253,13 @@ export async function purchaseOrRenewMembership({
     packageId: selectedPackage.packageId,
     packageName: selectedPackage.name.slice(0, 80),
     durationMonths: selectedPackage.durationMonths,
-    amountTry: selectedPackage.priceTry,
+    amountTry: netAmountTry,
+    originalAmountTry,
+    discountAmountTry,
+    pricingTier,
+    installmentCount,
+    monthlyInstallmentTry,
+    autoRenew,
     paymentMethod,
     transactionType,
     periodStart,
@@ -142,17 +268,46 @@ export async function purchaseOrRenewMembership({
     paidDate: todayStr,
     paymentProvider,
     receiptNumber,
+    eArchiveInvoiceNo,
+    eArchiveEttn,
     createdAt: serverTimestamp(),
   };
 
+  if (pricingOptions?.couponCode) {
+    paymentWritePayload.couponCode = pricingOptions.couponCode.slice(0, 32);
+  }
+  if (pricingOptions?.referralCodeUsed) {
+    paymentWritePayload.referralCodeUsed =
+      pricingOptions.referralCodeUsed.slice(0, 32);
+  }
+  if (posMeta?.providerSubscriptionId) {
+    paymentWritePayload.providerSubscriptionId =
+      posMeta.providerSubscriptionId.slice(0, 128);
+  }
   if (posMeta?.providerTransactionId) {
-    paymentWritePayload.providerTransactionId = posMeta.providerTransactionId.slice(0, 128);
+    paymentWritePayload.providerTransactionId =
+      posMeta.providerTransactionId.slice(0, 128);
   }
   if (posMeta?.cardLast4 && /^[0-9]{4}$/.test(posMeta.cardLast4)) {
     paymentWritePayload.cardLast4 = posMeta.cardLast4;
   }
   if (posMeta?.cardBrand) {
     paymentWritePayload.cardBrand = posMeta.cardBrand.slice(0, 30);
+  }
+  if (
+    pricingOptions?.billingTaxInfo?.billingTaxId &&
+    /^[0-9]{10,11}$/.test(pricingOptions.billingTaxInfo.billingTaxId)
+  ) {
+    paymentWritePayload.billingTaxId =
+      pricingOptions.billingTaxInfo.billingTaxId;
+  }
+  if (pricingOptions?.billingTaxInfo?.billingTitle?.trim()) {
+    paymentWritePayload.billingTitle =
+      pricingOptions.billingTaxInfo.billingTitle.trim().slice(0, 120);
+  }
+  if (pricingOptions?.billingTaxInfo?.billingTaxOffice?.trim()) {
+    paymentWritePayload.billingTaxOffice =
+      pricingOptions.billingTaxInfo.billingTaxOffice.trim().slice(0, 80);
   }
 
   batch.set(paymentRef, paymentWritePayload);
@@ -171,7 +326,16 @@ export async function purchaseOrRenewMembership({
       packageId: selectedPackage.packageId,
       packageName: selectedPackage.name.slice(0, 80),
       durationMonths: selectedPackage.durationMonths,
-      amountTry: selectedPackage.priceTry,
+      amountTry: netAmountTry,
+      originalAmountTry,
+      discountAmountTry,
+      couponCode: pricingOptions?.couponCode,
+      pricingTier,
+      referralCodeUsed: pricingOptions?.referralCodeUsed,
+      installmentCount,
+      monthlyInstallmentTry,
+      autoRenew,
+      providerSubscriptionId: posMeta?.providerSubscriptionId?.slice(0, 128),
       paymentMethod,
       transactionType,
       periodStart,
@@ -180,12 +344,18 @@ export async function purchaseOrRenewMembership({
       paidDate: todayStr,
       paymentProvider,
       receiptNumber,
+      eArchiveInvoiceNo,
+      eArchiveEttn,
       providerTransactionId: posMeta?.providerTransactionId?.slice(0, 128),
       cardLast4:
         posMeta?.cardLast4 && /^[0-9]{4}$/.test(posMeta.cardLast4)
           ? posMeta.cardLast4
           : undefined,
       cardBrand: posMeta?.cardBrand?.slice(0, 30),
+      billingTaxId: pricingOptions?.billingTaxInfo?.billingTaxId || undefined,
+      billingTitle: pricingOptions?.billingTaxInfo?.billingTitle || undefined,
+      billingTaxOffice:
+        pricingOptions?.billingTaxInfo?.billingTaxOffice || undefined,
     };
     return { startDate, endDate, transactionType, payment: createdPayment };
   } catch (error) {
@@ -315,17 +485,46 @@ export async function recordGymCheckIn(params: {
   try {
     await setDoc(doc(db, 'users', targetUserId, 'checkIns', checkInId), payload);
 
-    // Salon anlık doluluk sayacını güvenli biçimde +1 artır (doküman yoksa veya doluysa sessiz geç)
+    // Salon anlık doluluk sayacını ve saatlik QR yoğunluk dağılımını güncelle
     try {
       const occRef = doc(db, 'gymStatus', 'occupancy');
       const occSnap = await getDoc(occRef);
       if (occSnap.exists()) {
-        const occ = occSnap.data() as { currentCount?: number; maxCapacity?: number };
-        const current = Number(occ.currentCount) || 0;
-        const max = Number(occ.maxCapacity) || 80;
+        const occ = occSnap.data() as {
+          currentCount?: number;
+          maxCapacity?: number;
+          todayDate?: string;
+          todayQrCheckIns?: number;
+          activeQrSessions?: number;
+          hourlyCounts?: Record<string, number>;
+        };
+        const current = Math.max(0, Number(occ.currentCount) || 0);
+        const max = Math.max(10, Number(occ.maxCapacity) || 80);
         if (current < max) {
+          const isSameDay = occ.todayDate === checkInDate;
+          const prevTodayCount = isSameDay
+            ? Math.max(0, Number(occ.todayQrCheckIns) || 0)
+            : 0;
+          const prevActiveSessions = isSameDay
+            ? Math.max(0, Number(occ.activeQrSessions) || current)
+            : current;
+          const nextHourlyCounts = sanitizeHourlyCountsMap(occ.hourlyCounts);
+          const hourKey = clampHourKey(checkInTime);
+          if (hourKey) {
+            nextHourlyCounts[hourKey] = Math.min(
+              10000,
+              (nextHourlyCounts[hourKey] || 0) + 1
+            );
+          }
+
           await updateDoc(occRef, {
             currentCount: current + 1,
+            todayDate: checkInDate,
+            todayQrCheckIns: Math.min(5000, prevTodayCount + 1),
+            activeQrSessions: Math.min(max, prevActiveSessions + 1),
+            hourlyCounts: nextHourlyCounts,
+            lastQrEventAt: checkInTime,
+            sourceMode: 'qr_live',
             updatedAt: serverTimestamp(),
           });
         }
@@ -345,7 +544,9 @@ export async function recordGymCheckOut(params: {
   targetUserId: string;
   checkInId: string;
 }): Promise<string> {
-  const checkOutTime = getTurkeyTimeStr(new Date());
+  const now = new Date();
+  const checkOutDate = getTurkeyDateStr(now);
+  const checkOutTime = getTurkeyTimeStr(now);
   const path = `users/${params.targetUserId}/checkIns/${params.checkInId}`;
   try {
     await updateDoc(doc(db, 'users', params.targetUserId, 'checkIns', params.checkInId), {
@@ -356,11 +557,25 @@ export async function recordGymCheckOut(params: {
       const occRef = doc(db, 'gymStatus', 'occupancy');
       const occSnap = await getDoc(occRef);
       if (occSnap.exists()) {
-        const occ = occSnap.data() as { currentCount?: number };
-        const current = Number(occ.currentCount) || 0;
+        const occ = occSnap.data() as {
+          currentCount?: number;
+          todayDate?: string;
+          todayQrCheckIns?: number;
+          activeQrSessions?: number;
+        };
+        const current = Math.max(0, Number(occ.currentCount) || 0);
         if (current > 0) {
+          const isSameDay = occ.todayDate === checkOutDate;
+          const prevActive = Math.max(0, Number(occ.activeQrSessions) || current);
           await updateDoc(occRef, {
             currentCount: current - 1,
+            todayDate: checkOutDate,
+            todayQrCheckIns: isSameDay
+              ? Math.max(0, Number(occ.todayQrCheckIns) || 0)
+              : 0,
+            activeQrSessions: Math.max(0, prevActive - 1),
+            lastQrEventAt: checkOutTime,
+            sourceMode: 'qr_live',
             updatedAt: serverTimestamp(),
           });
         }
@@ -431,7 +646,13 @@ export async function markAidatPaymentPaid(params: {
   paymentId: string;
   paymentMethod: PaymentMethod;
   posMeta?: PosPaymentMetadata;
-}): Promise<{ paidDate: string; receiptNumber: string }> {
+  installmentCount?: InstallmentCount;
+}): Promise<{
+  paidDate: string;
+  receiptNumber: string;
+  eArchiveInvoiceNo: string;
+  eArchiveEttn: string;
+}> {
   const todayStr = getTurkeyDateStr();
   const path = `users/${params.userId}/payments/${params.paymentId}`;
   const receiptNumber =
@@ -441,6 +662,15 @@ export async function markAidatPaymentPaid(params: {
       paidDate: todayStr,
       periodStart: todayStr,
     });
+  const eArchiveMeta = buildEArchiveInvoiceMetadata(
+    params.posMeta?.providerTransactionId || params.paymentId,
+    todayStr
+  );
+  const eArchiveInvoiceNo =
+    params.posMeta?.eArchiveInvoiceNo?.slice(0, 32) ||
+    eArchiveMeta.eArchiveInvoiceNo;
+  const eArchiveEttn =
+    params.posMeta?.eArchiveEttn?.slice(0, 64) || eArchiveMeta.eArchiveEttn;
 
   const updatePayload: Record<string, unknown> = {
     status: 'ödendi',
@@ -448,17 +678,24 @@ export async function markAidatPaymentPaid(params: {
     paidDate: todayStr,
     paymentProvider: params.posMeta?.paymentProvider || 'manual',
     receiptNumber,
+    eArchiveInvoiceNo,
+    eArchiveEttn,
+    failureReason: '',
     updatedAt: serverTimestamp(),
   };
 
   if (params.posMeta?.providerTransactionId) {
-    updatePayload.providerTransactionId = params.posMeta.providerTransactionId.slice(0, 128);
+    updatePayload.providerTransactionId =
+      params.posMeta.providerTransactionId.slice(0, 128);
   }
   if (params.posMeta?.cardLast4 && /^[0-9]{4}$/.test(params.posMeta.cardLast4)) {
     updatePayload.cardLast4 = params.posMeta.cardLast4;
   }
   if (params.posMeta?.cardBrand) {
     updatePayload.cardBrand = params.posMeta.cardBrand.slice(0, 30);
+  }
+  if (params.installmentCount) {
+    updatePayload.installmentCount = params.installmentCount;
   }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -470,7 +707,158 @@ export async function markAidatPaymentPaid(params: {
       doc(db, 'users', params.userId, 'payments', params.paymentId),
       updatePayload
     );
-    return { paidDate: todayStr, receiptNumber };
+    return { paidDate: todayStr, receiptNumber, eArchiveInvoiceNo, eArchiveEttn };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function toggleMembershipAutoRenew(params: {
+  userId: string;
+  autoRenew: boolean;
+  subscriptionProvider?: OnlinePaymentProvider;
+  endDate?: string;
+}): Promise<void> {
+  const path = `users/${params.userId}/memberships/current`;
+  const payload: Record<string, unknown> = {
+    autoRenew: params.autoRenew,
+    billingStatus: params.autoRenew ? 'aktif' : 'iptal_edildi',
+    nextBillingDate: params.autoRenew && params.endDate ? params.endDate : '',
+    updatedAt: serverTimestamp(),
+  };
+  if (params.subscriptionProvider) {
+    payload.subscriptionProvider = params.subscriptionProvider;
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', params.userId, 'memberships', 'current'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function recordFailedRenewalPayment(params: {
+  userId: string;
+  memberName: string;
+  membership: UserMembershipDoc;
+  reason: string;
+}): Promise<{ paymentId: string; graceUntil: string }> {
+  const todayStr = getTurkeyDateStr();
+  const graceUntil = addDaysIso(todayStr, 7);
+  const paymentId = `fail_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const cleanReason =
+    params.reason.trim().slice(0, 240) ||
+    'Kart limiti yetersiz veya 3D Secure doğrulaması tamamlanamadı.';
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', params.userId, 'payments', paymentId), {
+    userId: params.userId,
+    memberName: params.memberName.trim().slice(0, 100) || 'Üye',
+    packageId: params.membership.packageId,
+    packageName: params.membership.packageName,
+    durationMonths: params.membership.durationMonths,
+    amountTry: Math.max(1, Math.round(params.membership.priceTry || 1500)),
+    paymentMethod: 'Kredi / Banka Kartı',
+    paymentProvider: params.membership.subscriptionProvider || 'stripe',
+    transactionType: 'Üyelik Yenileme',
+    periodStart: todayStr,
+    periodEnd: addDaysIso(todayStr, params.membership.durationMonths * 30),
+    status: 'başarısız',
+    dueDate: graceUntil,
+    paidDate: '',
+    autoRenew: true,
+    failureReason: cleanReason,
+    retryCount: 1,
+    notes: 'Otomatik yenileme tahsilatı başarısız oldu (7 gün kurtarma süresi).',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(doc(db, 'users', params.userId, 'memberships', 'current'), {
+    billingStatus: 'odeme_basarisiz',
+    failedPaymentCount: (params.membership.failedPaymentCount || 0) + 1,
+    lastPaymentFailureReason: cleanReason,
+    lastPaymentFailureAt: todayStr,
+    renewalGraceUntil: graceUntil,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { paymentId, graceUntil };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `users/${params.userId}/memberships/current`
+    );
+    throw error;
+  }
+}
+
+export async function recoverFailedMembershipPayment(params: {
+  userId: string;
+  paymentId: string;
+  paymentMethod: PaymentMethod;
+  membership: UserMembershipDoc | null;
+  posMeta?: PosPaymentMetadata;
+}): Promise<{ paidDate: string; receiptNumber: string }> {
+  const result = await markAidatPaymentPaid({
+    userId: params.userId,
+    paymentId: params.paymentId,
+    paymentMethod: params.paymentMethod,
+    posMeta: params.posMeta,
+  });
+
+  if (params.membership && params.membership.billingStatus === 'odeme_basarisiz') {
+    try {
+      await updateDoc(doc(db, 'users', params.userId, 'memberships', 'current'), {
+        billingStatus: 'aktif',
+        failedPaymentCount: 0,
+        lastPaymentFailureReason: '',
+        lastPaymentFailureAt: '',
+        renewalGraceUntil: '',
+        nextBillingDate: params.membership.autoRenew
+          ? params.membership.endDate
+          : '',
+        status: 'aktif',
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Ödeme kaydı başarılı olduysa üyelik senkronu sessizce devam eder
+    }
+  }
+
+  return { paidDate: result.paidDate, receiptNumber: result.receiptNumber };
+}
+
+export async function updatePaymentBillingTaxInfo(params: {
+  userId: string;
+  paymentId: string;
+  billingTaxInfo: BillingTaxInfo;
+  eArchiveInvoiceNo?: string;
+  eArchiveEttn?: string;
+}): Promise<void> {
+  const path = `users/${params.userId}/payments/${params.paymentId}`;
+  const payload: Record<string, unknown> = {
+    billingTaxId: (params.billingTaxInfo.billingTaxId || '').trim(),
+    billingTitle: (params.billingTaxInfo.billingTitle || '').trim().slice(0, 120),
+    billingTaxOffice: (params.billingTaxInfo.billingTaxOffice || '')
+      .trim()
+      .slice(0, 80),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.eArchiveInvoiceNo) {
+    payload.eArchiveInvoiceNo = params.eArchiveInvoiceNo.slice(0, 32);
+  }
+  if (params.eArchiveEttn) {
+    payload.eArchiveEttn = params.eArchiveEttn.slice(0, 64);
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', params.userId, 'payments', params.paymentId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
     throw error;

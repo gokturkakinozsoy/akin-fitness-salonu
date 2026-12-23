@@ -466,10 +466,15 @@ export function computeAttendanceStreakAndGrid(
 }
 
 export function getEffectivePaymentStatus(
-  payment: { status: 'ödendi' | 'beklemede' | 'gecikmiş'; dueDate?: string; periodEnd?: string },
+  payment: {
+    status: 'ödendi' | 'beklemede' | 'gecikmiş' | 'başarısız';
+    dueDate?: string;
+    periodEnd?: string;
+  },
   todayStr: string = getTurkeyDateStr()
-): 'ödendi' | 'beklemede' | 'gecikmiş' {
+): 'ödendi' | 'beklemede' | 'gecikmiş' | 'başarısız' {
   if (payment.status === 'ödendi') return 'ödendi';
+  if (payment.status === 'başarısız') return 'başarısız';
   const refDate = payment.dueDate || payment.periodEnd;
   if (refDate && refDate < todayStr) {
     return 'gecikmiş';
@@ -489,7 +494,7 @@ export interface DuesSummary {
 
 export function computeDuesSummary(
   payments: Array<{
-    status: 'ödendi' | 'beklemede' | 'gecikmiş';
+    status: 'ödendi' | 'beklemede' | 'gecikmiş' | 'başarısız';
     amountTry: number;
     dueDate?: string;
     periodEnd?: string;
@@ -510,7 +515,7 @@ export function computeDuesSummary(
     if (eff === 'ödendi') {
       paidCount += 1;
       paidTotalTry += amt;
-    } else if (eff === 'gecikmiş') {
+    } else if (eff === 'gecikmiş' || eff === 'başarısız') {
       overdueCount += 1;
       overdueTotalTry += amt;
       const d = p.dueDate || p.periodEnd;

@@ -92,11 +92,27 @@ const scenarios: Array<{ name: string; run: () => void }> = [
         'match /participants/{userId}',
         'match /cheers/{senderId}',
         'match /pushSubscriptions/{deviceId}',
+        'match /promoCoupons/{couponCode}',
+        'match /referralCodes/{referralCode}',
+        'match /referrals/{inviteeUid}',
+        'match /waitlist/{userId}',
+        'match /coachingThreads/{memberId}',
+        'match /messages/{messageId}',
+        'match /aiCoachMessages/{messageId}',
+        'match /bodyMeasurements/{measurementId}',
+        'match /progressPhotos/{photoId}',
+        'match /healthActivityLogs/{dateStr}',
+        'match /staffShifts/{shiftId}',
+        'match /staffLeaves/{leaveId}',
+        'match /staffPayrollRecords/{payrollId}',
+        'match /inventoryItems/{itemId}',
+        'match /lockerRentals/{lockerId}',
+        'match /inventorySales/{saleId}',
       ];
       for (const expected of rulePaths) {
         assert(rulesText.includes(expected), `Missing rule block: ${expected}`);
       }
-      assert(Object.keys(blueprintJson.firestore).length === 39);
+      assert(Object.keys(blueprintJson.firestore).length === 55);
     },
   },
 
@@ -700,6 +716,187 @@ const scenarios: Array<{ name: string; run: () => void }> = [
       assert(payBlock.includes('incoming().amountTry == existing().amountTry'));
     },
   },
+  {
+    name: '[KuponVeKampanya] İndirim kuponları ve hediye çekleri yalnızca yönetici tarafından oluşturulabilir, üyeler yalnızca +1 kullanım sayacı artırabilir',
+    run: () => {
+      const couponBlock = extractMatchBlock(rulesText, /match \/promoCoupons\/\{couponCode\}/);
+      assert(couponBlock.includes('allow create: if isAdmin()'));
+      assert(couponBlock.includes('allow delete: if isAdmin()'));
+      assert(couponBlock.includes('incoming().usedCount == existing().usedCount + 1'));
+      assert(couponBlock.includes("affectedKeys().hasOnly(['usedCount', 'updatedAt'])"));
+    },
+  },
+  {
+    name: '[ReferansSistemi] Kendi kendini davet etme engellenir ve referans ödülleri yalnızca geçerli davet kodu ile tek sefer uygulanabilir',
+    run: () => {
+      const refCodeBlock = extractMatchBlock(rulesText, /match \/referralCodes\/\{referralCode\}/);
+      assert(refCodeBlock.includes('incoming().totalInvites == 0'));
+      assert(refCodeBlock.includes('existing().ownerId != request.auth.uid'));
+
+      const refBlock = extractMatchBlock(rulesText, /match \/referrals\/\{inviteeUid\}/);
+      assert(refBlock.includes('incoming().referrerUid != request.auth.uid'));
+      assert(refBlock.includes("incoming().status == 'kayıt_oldu'"));
+      assert(refBlock.includes("existing().status == 'kayıt_oldu'"));
+      assert(refBlock.includes("incoming().status == 'ödül_verildi'"));
+    },
+  },
+  {
+    name: '[AbonelikVeEArsiv] Otomatik yenileme, taksit, başarısız ödeme kurtarma ve e-Arşiv fatura alanları şemada doğrulanır',
+    run: () => {
+      const memValidator = extractMatchBlock(rulesText, /function isValidMembership\(/);
+      assert(memValidator.includes("'autoRenew'"));
+      assert(memValidator.includes("'billingStatus'"));
+      assert(memValidator.includes("'installmentCount'"));
+
+      const payValidator = extractMatchBlock(rulesText, /function isValidPayment/);
+      assert(payValidator.includes("'başarısız'"));
+      assert(payValidator.includes("'eArchiveInvoiceNo'"));
+      assert(payValidator.includes("'eArchiveEttn'"));
+      assert(payValidator.includes("data.billingTaxId.matches('^[0-9]{10,11}$')"));
+    },
+  },
+  {
+    name: '[YedekListesi] Dolu grup dersleri için atomik yedek listesi sırası ve kontenjan açıldı push bildirimi doğrulanır',
+    run: () => {
+      const waitlistFn = extractMatchBlock(rulesText, /function isValidClassWaitlist/);
+      assert(waitlistFn.includes("data.status in ['bekliyor', 'kontenjan_açıldı', 'terfi_edildi']"));
+      assert(waitlistFn.includes('data.updatedAt == request.time'));
+
+      const joinFn = extractMatchBlock(rulesText, /function isAtomicClassWaitlistJoin/);
+      assert(joinFn.includes('existing().enrolledCount >= existing().capacity'));
+      assert(joinFn.includes("affectedKeys().hasOnly(['waitlistCount', 'updatedAt'])"));
+
+      const claimFn = extractMatchBlock(rulesText, /function isAtomicClassWaitlistClaim/);
+      assert(claimFn.includes('existing().enrolledCount < existing().capacity'));
+      assert(claimFn.includes("affectedKeys().hasOnly(['enrolledCount', 'waitlistCount', 'updatedAt'])"));
+
+      const waitlistBlock = extractMatchBlock(rulesText, /match \/waitlist\/\{userId\}/);
+      assert(waitlistBlock.includes("incoming().status == 'bekliyor'"));
+      assert(waitlistBlock.includes("incoming().status == 'kontenjan_açıldı'"));
+      assert(waitlistBlock.includes('!existsAfter(/databases/$(database)/documents/groupClasses/$(classId)/bookings/$(request.auth.uid))'));
+
+      const notifBlock = extractMatchBlock(rulesText, /match \/notifications\/\{notificationId\}/);
+      assert(notifBlock.includes("'class_waitlist'"));
+      assert(notifBlock.includes("'trainer_message'"));
+    },
+  },
+  {
+    name: '[AntrenorSohbet] Gerçek zamanlı antrenör-üye mesajlaşması aktif atama ile sınırlandırılır ve mesajlar değiştirilemez',
+    run: () => {
+      const threadFn = extractMatchBlock(rulesText, /function isValidCoachingThread/);
+      assert(threadFn.includes("data.lastSenderRole in ['kullanici', 'antrenor', 'yonetici']"));
+      assert(threadFn.includes('data.unreadByMember >= 0'));
+
+      const msgFn = extractMatchBlock(rulesText, /function isValidCoachingMessage/);
+      assert(msgFn.includes('data.senderId == request.auth.uid'));
+      assert(msgFn.includes("data.messageType in ['text', 'appointment_sync']"));
+      assert(msgFn.includes('data.text.size() <= 1000'));
+
+      const threadBlock = extractMatchBlock(rulesText, /match \/coachingThreads\/\{memberId\}/);
+      assert(threadBlock.includes('isAssignedTrainerFor(memberId)'));
+      assert(threadBlock.includes('isValidCoachingThread(incoming(), memberId)'));
+
+      const msgBlock = extractMatchBlock(rulesText, /match \/messages\/\{messageId\}/);
+      assert(msgBlock.includes('isValidCoachingMessage(incoming(), memberId)'));
+      assert(msgBlock.includes('allow update: if false;'));
+    },
+  },
+  {
+    name: '[CanliDoluluk] QR girişlerden beslenen anlık doluluk ve saatlik dağılım şeması sınırlandırılır',
+    run: () => {
+      const occFn = extractMatchBlock(rulesText, /function isValidGymOccupancy/);
+      assert(occFn.includes("'todayQrCheckIns'"));
+      assert(occFn.includes("'activeQrSessions'"));
+      assert(occFn.includes("'hourlyCounts'"));
+      assert(occFn.includes("data.sourceMode in ['qr_live', 'manual']"));
+      assert(occFn.includes('data.hourlyCounts.size() <= 18'));
+
+      const occBlock = extractMatchBlock(rulesText, /match \/gymStatus\/\{statusId\}/);
+      assert(occBlock.includes('incoming().currentCount == existing().currentCount + 1'));
+      assert(occBlock.includes('incoming().currentCount == existing().currentCount - 1'));
+    },
+  },
+  {
+    name: '[AiKocSohbeti] Kişisel AI Koç sohbet geçmişi yalnızca kullanıcıya özeldir ve mesajlar değiştirilemez',
+    run: () => {
+      const aiMsgFn = extractMatchBlock(rulesText, /function isValidAiCoachMessage/);
+      assert(aiMsgFn.includes("data.role in ['user', 'assistant']"));
+      assert(aiMsgFn.includes("data.intent in ['chat', 'weekly_summary', 'what_to_eat', 'deload_plan']"));
+      assert(aiMsgFn.includes('data.text.size() <= 2500'));
+      assert(aiMsgFn.includes('data.deloadProposal.intensityReductionPct <= 60'));
+
+      const aiMsgBlock = extractMatchBlock(rulesText, /match \/aiCoachMessages\/\{messageId\}/);
+      assert(aiMsgBlock.includes('isOwner(userId)'));
+      assert(aiMsgBlock.includes('isValidAiCoachMessage(incoming(), userId)'));
+      assert(aiMsgBlock.includes('allow update: if false;'));
+    },
+  },
+  {
+    name: '[BeslenmeEkOzellikler] Diyet/alerji filtreleri ve su hatırlatıcı tercihleri sıkı izin listesiyle sınırlandırılır',
+    run: () => {
+      const targetFn = extractMatchBlock(rulesText, /function isValidNutritionTarget/);
+      assert(targetFn.includes("'dietaryTags'"));
+      assert(targetFn.includes("data.dietaryTags.hasOnly(['vegan', 'vejetaryen', 'glutensiz', 'laktozsuz', 'kuruyemissiz', 'ketojenik', 'yuksek-protein', 'helal'])"));
+      assert(targetFn.includes('data.waterReminderIntervalMin >= 30 && data.waterReminderIntervalMin <= 240'));
+    },
+  },
+  {
+    name: '[VucutAnaliziEntegrasyon] InBody ölçümleri, gelişim fotoğrafı meta verileri ve HealthKit/Fit kayıtları sahiplikle korunur',
+    run: () => {
+      const bodyFn = extractMatchBlock(rulesText, /function isValidBodyMeasurement/);
+      assert(bodyFn.includes("data.source in ['inbody_photo', 'inbody_csv', 'tanita_csv', 'smart_scale', 'manual']"));
+      assert(bodyFn.includes('data.skeletalMuscleKg <= 120'));
+
+      const bodyBlock = extractMatchBlock(rulesText, /match \/bodyMeasurements\/\{measurementId\}/);
+      assert(bodyBlock.includes('isOwner(userId)'));
+      assert(bodyBlock.includes('isValidBodyMeasurement(incoming(), userId)'));
+      assert(bodyBlock.includes('allow update: if false;'));
+
+      const photoBlock = extractMatchBlock(rulesText, /match \/progressPhotos\/\{photoId\}/);
+      assert(photoBlock.includes('allow get: if isOwner(userId)'));
+      assert(!photoBlock.includes('isAdmin()'));
+      assert(photoBlock.includes('isValidProgressPhoto(incoming(), userId)'));
+
+      const healthBlock = extractMatchBlock(rulesText, /match \/healthActivityLogs\/\{dateStr\}/);
+      assert(healthBlock.includes('isValidDateId(dateStr)'));
+      assert(healthBlock.includes('isValidHealthActivityLog(incoming(), userId, dateStr)'));
+    },
+  },
+  {
+    name: '[PersonelVardiya] Vardiya, izin ve maaş/prim bordrosu rol bazlı izolasyon ve terminal durum kilidiyle korunur',
+    run: () => {
+      const shiftBlock = extractMatchBlock(rulesText, /match \/staffShifts\/\{shiftId\}/);
+      assert(shiftBlock.includes('isTrainer() && resource.data.staffId == request.auth.uid'));
+      assert(shiftBlock.includes('isValidStaffShift(incoming())'));
+
+      const leaveBlock = extractMatchBlock(rulesText, /match \/staffLeaves\/\{leaveId\}/);
+      assert(leaveBlock.includes("incoming().status == 'beklemede'"));
+      assert(leaveBlock.includes("existing().status == 'beklemede'"));
+      assert(leaveBlock.includes("incoming().status in ['onaylandı', 'reddedildi']"));
+
+      const payrollBlock = extractMatchBlock(rulesText, /match \/staffPayrollRecords\/\{payrollId\}/);
+      assert(payrollBlock.includes('isTrainer() && resource.data.staffId == request.auth.uid'));
+      assert(payrollBlock.includes("existing().status != 'ödendi'"));
+      assert(payrollBlock.includes("existing().status == 'taslak'"));
+    },
+  },
+  {
+    name: '[StokEnvanter] Supplement envanteri, dolap/havlu zimmeti ve değiştirilemez satış defteri yönetici kontrolündedir',
+    run: () => {
+      const itemBlock = extractMatchBlock(rulesText, /match \/inventoryItems\/\{itemId\}/);
+      assert(itemBlock.includes('isValidInventoryItem(incoming())'));
+      assert(itemBlock.includes('isTrainer() && resource.data.isActive == true'));
+
+      const lockerBlock = extractMatchBlock(rulesText, /match \/lockerRentals\/\{lockerId\}/);
+      assert(lockerBlock.includes('isValidLockerRental(incoming())'));
+      assert(lockerBlock.includes('incoming().lockerNumber == existing().lockerNumber'));
+
+      const saleBlock = extractMatchBlock(rulesText, /match \/inventorySales\/\{saleId\}/);
+      assert(saleBlock.includes('isValidInventorySale(incoming())'));
+      assert(saleBlock.includes('exists(/databases/$(database)/documents/inventoryItems/$(incoming().itemId))'));
+      assert(saleBlock.includes('allow update, delete: if false;'));
+    },
+  },
 ];
 
 let passed = 0;
@@ -709,3 +906,4 @@ for (const scenario of scenarios) {
   console.log(`PASS: ${scenario.name}`);
 }
 console.log(`\nToplam ${passed}/${scenarios.length} Firestore kural ve indeks senaryosu başarıyla doğrulandı.`);
+

@@ -6,8 +6,11 @@ import type {
   MembershipPaymentDoc,
   MembershipStatus,
   PaymentMethod,
+  PromoCouponDoc,
+  ReferralRecordDoc,
   UserMembershipDoc,
 } from '../../types/fitness';
+import type { SavePromoCouponInput } from '../../services/couponService';
 import type { AdminUserOption } from '../../hooks/useAdminPanelData';
 import {
   diffDaysBetween,
@@ -22,6 +25,8 @@ import MemberMembershipsListCard, {
   type AdminMembershipStatusFilter,
 } from './memberships/MemberMembershipsListCard';
 import AdminPaymentsLedgerCard from './memberships/AdminPaymentsLedgerCard';
+import AdminCouponsAndCampaignsCard from './memberships/AdminCouponsAndCampaignsCard';
+import AdminSubscriptionsAndDunningCard from './memberships/AdminSubscriptionsAndDunningCard';
 
 interface MembershipAdminTabProps {
   packages: MembershipPackageDoc[];
@@ -62,6 +67,21 @@ interface MembershipAdminTabProps {
     paymentMethod: PaymentMethod
   ) => Promise<unknown>;
   onSendDuesReminder?: (payment: MembershipPaymentDoc) => Promise<boolean>;
+  coupons?: PromoCouponDoc[];
+  referrals?: ReferralRecordDoc[];
+  onSavePromoCoupon?: (input: SavePromoCouponInput) => Promise<void>;
+  onTogglePromoCoupon?: (code: string, nextActive: boolean) => Promise<void>;
+  onDeletePromoCoupon?: (code: string) => Promise<void>;
+  onSeedDefaultCoupons?: () => Promise<void>;
+  onRecordFailedRenewal?: (
+    membership: UserMembershipDoc,
+    reason?: string
+  ) => Promise<void>;
+  onRecoverFailedPayment?: (
+    payment: MembershipPaymentDoc,
+    method: PaymentMethod
+  ) => Promise<void>;
+  onSendRenewalReminder?: (membership: UserMembershipDoc) => Promise<void>;
 }
 
 export default function MembershipAdminTab({
@@ -79,6 +99,15 @@ export default function MembershipAdminTab({
   onCreateAidatDue,
   onCollectAidatPayment,
   onSendDuesReminder,
+  coupons = [],
+  referrals = [],
+  onSavePromoCoupon,
+  onTogglePromoCoupon,
+  onDeletePromoCoupon,
+  onSeedDefaultCoupons,
+  onRecordFailedRenewal,
+  onRecoverFailedPayment,
+  onSendRenewalReminder,
 }: MembershipAdminTabProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language?.startsWith('en') ? 'en' : 'tr';
@@ -283,6 +312,34 @@ export default function MembershipAdminTab({
         onSaveSinglePackage={handleSaveSinglePackage}
         onSyncAll={handleSyncAll}
       />
+
+      {onSavePromoCoupon &&
+        onTogglePromoCoupon &&
+        onDeletePromoCoupon &&
+        onSeedDefaultCoupons && (
+          <AdminCouponsAndCampaignsCard
+            coupons={coupons}
+            busyKey={busyKey}
+            onSaveCoupon={onSavePromoCoupon}
+            onToggleCoupon={onTogglePromoCoupon}
+            onDeleteCoupon={onDeletePromoCoupon}
+            onSeedDefaultCoupons={onSeedDefaultCoupons}
+          />
+        )}
+
+      {onRecordFailedRenewal &&
+        onRecoverFailedPayment &&
+        onSendRenewalReminder && (
+          <AdminSubscriptionsAndDunningCard
+            memberships={memberships}
+            payments={payments}
+            referrals={referrals}
+            busyKey={busyKey}
+            onRecordFailedRenewal={onRecordFailedRenewal}
+            onRecoverFailedPayment={onRecoverFailedPayment}
+            onSendRenewalReminder={onSendRenewalReminder}
+          />
+        )}
 
       <QuickAssignAndAidatSection
         draftPackages={draftPackages}

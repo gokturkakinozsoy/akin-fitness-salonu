@@ -87,7 +87,10 @@ export default function AdminPaymentsLedgerCard({
             </thead>
             <tbody className="divide-y divide-white/[0.05]">
               {payments.slice(0, 50).map((pay) => {
-                const effPay = getEffectivePaymentStatus(pay, todayDateStr);
+                const isFailed = pay.status === 'başarısız';
+                const effPay = isFailed
+                  ? 'başarısız'
+                  : getEffectivePaymentStatus(pay, todayDateStr);
                 return (
                   <tr key={pay.docPath || pay.id}>
                     <td className="py-2.5 pr-3 font-medium text-[#e2e8f0]">
@@ -99,6 +102,17 @@ export default function AdminPaymentsLedgerCard({
                       {t(`admin.memberships.txTypes.${pay.transactionType}`, {
                         defaultValue: pay.transactionType,
                       })}
+                      {pay.couponCode ? ` · Kupon: ${pay.couponCode}` : ''}
+                      {pay.pricingTier && pay.pricingTier !== 'standart'
+                        ? ` · ${
+                            pay.pricingTier === 'ogrenci'
+                              ? 'Öğrenci'
+                              : 'Kurumsal'
+                          }`
+                        : ''}
+                      {pay.installmentCount && pay.installmentCount > 1
+                        ? ` · ${pay.installmentCount} Taksit`
+                        : ''}
                     </td>
                     <td className="py-2.5 pr-3 text-[#94a3b8] tabular-nums whitespace-nowrap">
                       {formatTurkishDate(pay.periodStart, locale)} —{' '}
@@ -106,12 +120,12 @@ export default function AdminPaymentsLedgerCard({
                     </td>
                     <td className="py-2.5 pr-3 whitespace-nowrap">
                       <span
-                        className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
+                        className={`text-[11px] font-semibold ${
                           effPay === 'ödendi'
-                            ? 'bg-[#00ff66]/15 text-[#00ff66]'
-                            : effPay === 'gecikmiş'
-                            ? 'bg-red-500/15 text-red-300'
-                            : 'bg-amber-500/15 text-amber-300'
+                            ? 'text-[#00ff66]'
+                            : effPay === 'gecikmiş' || effPay === 'başarısız'
+                            ? 'text-red-400'
+                            : 'text-amber-300'
                         }`}
                       >
                         {t(`admin.memberships.paymentStatuses.${effPay}`, {
@@ -158,6 +172,7 @@ export default function AdminPaymentsLedgerCard({
       <PaymentReceiptModal
         payment={selectedReceiptPayment}
         onClose={() => setSelectedReceiptPayment(null)}
+        onPaymentUpdated={(updated) => setSelectedReceiptPayment(updated)}
       />
     </div>
   );

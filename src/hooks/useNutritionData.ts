@@ -13,11 +13,13 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  DietaryFilterTag,
   GoalId,
   MealLogDoc,
   MealType,
   NutritionTargetDoc,
   WaterLogDoc,
+  WaterReminderSettings,
 } from '../types/fitness';
 import { getTurkeyDateStr } from '../utils/membershipHelpers';
 import {
@@ -263,6 +265,32 @@ export function useNutritionData(
     };
   }, [savedTarget, defaultRecommended]);
 
+  const dietaryTags: DietaryFilterTag[] = useMemo(
+    () => (Array.isArray(savedTarget?.dietaryTags) ? savedTarget.dietaryTags : []),
+    [savedTarget]
+  );
+
+  const allergyNotes: string = savedTarget?.allergyNotes || '';
+
+  const waterReminder: WaterReminderSettings = useMemo(
+    () => ({
+      enabled: Boolean(savedTarget?.waterReminderEnabled),
+      intervalMin: Math.min(
+        240,
+        Math.max(30, Number(savedTarget?.waterReminderIntervalMin) || 90)
+      ),
+      startHour: Math.min(
+        12,
+        Math.max(5, Number(savedTarget?.waterReminderStartHour) || 9)
+      ),
+      endHour: Math.min(
+        23,
+        Math.max(17, Number(savedTarget?.waterReminderEndHour) || 21)
+      ),
+    }),
+    [savedTarget]
+  );
+
   const dailyMeals = useMemo(
     () => mealLogs.filter((m) => m.loggedDate === selectedDate),
     [mealLogs, selectedDate]
@@ -384,6 +412,85 @@ export function useNutritionData(
         return true;
       }
       setError('Günlük hedefler kaydedilirken bir hata oluştu.');
+      handleFirestoreError(
+        err,
+        savedTarget ? OperationType.UPDATE : OperationType.CREATE,
+        targetPath
+      );
+      return false;
+    }
+  };
+
+  const saveNutritionPreferences = async (prefs: {
+    dietaryTags?: DietaryFilterTag[];
+    allergyNotes?: string;
+    waterReminder?: WaterReminderSettings;
+  }): Promise<boolean> => {
+    if (!user) return false;
+    setError('');
+    const targetPath = `users/${user.uid}/nutritionTargets/current`;
+    const nextTags = (prefs.dietaryTags ?? dietaryTags).slice(0, 8);
+    const nextAllergy = (prefs.allergyNotes ?? allergyNotes).trim().slice(0, 240);
+    const nextReminder = prefs.waterReminder ?? waterReminder;
+
+    const payload: Record<string, unknown> = {
+      userId: user.uid,
+      goal: effectiveTargets.goal,
+      dailyCalorieTarget: Math.min(
+        8000,
+        Math.max(800, Math.round(effectiveTargets.dailyCalorieTarget))
+      ),
+      proteinTargetG: Math.min(
+        500,
+        Math.max(20, Math.round(effectiveTargets.proteinTargetG))
+      ),
+      carbsTargetG: Math.min(
+        1000,
+        Math.max(20, Math.round(effectiveTargets.carbsTargetG))
+      ),
+      fatTargetG: Math.min(
+        400,
+        Math.max(10, Math.round(effectiveTargets.fatTargetG))
+      ),
+      waterTargetMl: Math.min(
+        8000,
+        Math.max(500, Math.round(effectiveTargets.waterTargetMl))
+      ),
+      dietaryTags: nextTags,
+      allergyNotes: nextAllergy,
+      waterReminderEnabled: Boolean(nextReminder.enabled),
+      waterReminderIntervalMin: Math.min(
+        240,
+        Math.max(30, Math.round(nextReminder.intervalMin))
+      ),
+      waterReminderStartHour: Math.min(
+        12,
+        Math.max(5, Math.round(nextReminder.startHour))
+      ),
+      waterReminderEndHour: Math.min(
+        23,
+        Math.max(17, Math.round(nextReminder.endHour))
+      ),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      const writePromise = targetsMutation.mutateAsync({
+        uid: user.uid,
+        payload,
+        merge: savedTarget !== null,
+      });
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        void writePromise.catch(() => {});
+        return true;
+      }
+      await writePromise;
+      return true;
+    } catch (err) {
+      if (isLikelyOfflineError(err)) {
+        return true;
+      }
+      setError('Diyet filtresi ve su hatırlatıcı ayarları kaydedilemedi.');
       handleFirestoreError(
         err,
         savedTarget ? OperationType.UPDATE : OperationType.CREATE,
@@ -596,7 +703,11 @@ export function useNutritionData(
     hasCustomTarget: savedTarget !== null,
     effectiveTargets,
     defaultRecommended,
+    dietaryTags,
+    allergyNotes,
+    waterReminder,
     mealLogs,
+    waterLogs,
     dailyMeals,
     dailyTotals,
     dailyWaterMl,
@@ -606,6 +717,7 @@ export function useNutritionData(
     error: combinedError,
     setError,
     saveTargets,
+    saveNutritionPreferences,
     addMeal,
     deleteMeal,
     adjustWater,

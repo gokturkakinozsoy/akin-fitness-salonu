@@ -8,6 +8,13 @@ import type {
 
 export type BrowserPushPermission = 'default' | 'granted' | 'denied' | 'unsupported';
 
+export interface StandardWebPushSubscriptionData {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  platform: string;
+}
+
 const PUSH_SW_URL = '/firebase-messaging-sw.js';
 const PUSH_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
 const DEVICE_ID_STORAGE_KEY = 'akin_push_device_id';
@@ -28,6 +35,34 @@ export function getBrowserNotificationPermission(): BrowserPushPermission {
 
 export function isPushNotificationApiSupported(): boolean {
   return typeof window !== 'undefined' && typeof Notification !== 'undefined';
+}
+
+export function isStandardWebPushSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    typeof Notification !== 'undefined'
+  );
+}
+
+export function detectPushPlatform(endpoint?: string | null): string {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const isAppleEndpoint = Boolean(endpoint && endpoint.includes('.push.apple.com'));
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isMacSafari =
+    /Macintosh/i.test(ua) && /Safari/i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua);
+
+  if (isAppleEndpoint || isIos) {
+    return isIos ? 'ios-safari-apns' : 'macos-safari-apns';
+  }
+  if (isMacSafari) {
+    return 'macos-safari-apns';
+  }
+  if (/Android/i.test(ua)) {
+    return 'android-webpush';
+  }
+  return 'web-push';
 }
 
 export function getPushPrefsStorageKey(uid: string): string {
@@ -88,19 +123,120 @@ export function hasConfiguredFcmVapidKey(): boolean {
   return Boolean(import.meta.env.VITE_FIREBASE_VAPID_KEY?.trim());
 }
 
+export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function waitForServiceWorkerActive(
+  reg: ServiceWorkerRegistration
+): Promise<ServiceWorkerRegistration> {
+  if (reg.active) return reg;
+  const worker = reg.installing || reg.waiting;
+  if (!worker) return reg;
+
+  await new Promise<void>((resolve) => {
+    const timer = window.setTimeout(resolve, 4000);
+    const onStateChange = () => {
+      if (worker.state === 'activated' || worker.state === 'redundant') {
+        window.clearTimeout(timer);
+        worker.removeEventListener('statechange', onStateChange);
+        resolve();
+      }
+    };
+    worker.addEventListener('statechange', onStateChange);
+  });
+  return reg;
+}
+
 export async function getOrRegisterPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return null;
   }
   try {
     const existing = await navigator.serviceWorker.getRegistration(PUSH_SW_SCOPE);
-    if (existing) return existing;
+    if (existing) {
+      return await waitForServiceWorkerActive(existing);
+    }
     const reg = await navigator.serviceWorker.register(PUSH_SW_URL, {
       scope: PUSH_SW_SCOPE,
     });
-    return reg;
+    return await waitForServiceWorkerActive(reg);
   } catch {
     return null;
+  }
+}
+
+function extractSubscriptionKeys(
+  subscription: PushSubscription
+): StandardWebPushSubscriptionData | null {
+  const json = subscription.toJSON();
+  const endpoint = json.endpoint?.trim() || subscription.endpoint?.trim() || '';
+  const p256dh = json.keys?.p256dh?.trim() || '';
+  const auth = json.keys?.auth?.trim() || '';
+
+  if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+    return null;
+  }
+
+  return {
+    endpoint,
+    p256dh,
+    auth,
+    platform: detectPushPlatform(endpoint),
+  };
+}
+
+export async function subscribeStandardWebPush(
+  vapidPublicKey: string
+): Promise<StandardWebPushSubscriptionData | null> {
+  const cleanKey = vapidPublicKey.trim();
+  if (!cleanKey || !isStandardWebPushSupported()) {
+    return null;
+  }
+
+  try {
+    const swReg = await getOrRegisterPushServiceWorker();
+    if (!swReg || !swReg.pushManager) {
+      return null;
+    }
+
+    const existing = await swReg.pushManager.getSubscription();
+    if (existing) {
+      const extracted = extractSubscriptionKeys(existing);
+      if (extracted) {
+        return extracted;
+      }
+    }
+
+    const created = await swReg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(cleanKey),
+    });
+    return extractSubscriptionKeys(created);
+  } catch {
+    return null;
+  }
+}
+
+export async function unsubscribeStandardWebPush(): Promise<void> {
+  if (!isStandardWebPushSupported()) return;
+  try {
+    const existingReg = await navigator.serviceWorker.getRegistration(PUSH_SW_SCOPE);
+    if (!existingReg || !existingReg.pushManager) return;
+    const sub = await existingReg.pushManager.getSubscription();
+    if (sub) {
+      await sub.unsubscribe();
+    }
+  } catch {
+    // Non-fatal cleanup
   }
 }
 
@@ -158,8 +294,7 @@ export async function subscribeForegroundFcmMessages(
     unsubscribe = messagingMod.onMessage(messaging, (payload) => {
       const title =
         payload.notification?.title || payload.data?.title || 'Akın Fitness Salonu';
-      const body =
-        payload.notification?.body || payload.data?.body || '';
+      const body = payload.notification?.body || payload.data?.body || '';
       onMessageReceived({
         title,
         body,
@@ -190,12 +325,17 @@ export async function showLocalPushNotification(params: {
     return false;
   }
 
+  const safeUrl =
+    params.url && params.url.startsWith('/') && !params.url.startsWith('//')
+      ? params.url
+      : '/ders-programi';
+
   const options: NotificationOptions = {
     body: params.body,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
     tag: params.tag || 'akin-fitness-reminder',
-    data: { url: params.url || '/ders-programi' },
+    data: { url: safeUrl },
   };
 
   try {
@@ -215,8 +355,8 @@ export async function showLocalPushNotification(params: {
     instance.onclick = () => {
       try {
         window.focus();
-        if (params.url && window.location.pathname !== params.url) {
-          window.location.assign(params.url);
+        if (window.location.pathname !== safeUrl) {
+          window.location.assign(safeUrl);
         }
       } catch {
         // Ignore window focus errors
@@ -234,6 +374,8 @@ export async function savePushSubscriptionToFirestore(params: {
   deviceId: string;
   channelMode: PushSubscriptionChannelMode;
   fcmToken?: string | null;
+  webPush?: StandardWebPushSubscriptionData | null;
+  apnsToken?: string | null;
   preferences: PushNotificationPreferences;
 }): Promise<void> {
   const payload: Record<string, unknown> = {
@@ -243,14 +385,28 @@ export async function savePushSubscriptionToFirestore(params: {
     enabled: params.preferences.enabled,
     approvedAppointments: params.preferences.approvedAppointments,
     upcomingClasses: params.preferences.upcomingClasses,
-    minutesBefore: Math.min(120, Math.max(15, Math.round(params.preferences.minutesBefore || 60))),
+    minutesBefore: Math.min(
+      120,
+      Math.max(15, Math.round(params.preferences.minutesBefore || 60))
+    ),
     userAgent:
       typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 200) : 'browser',
     updatedAt: serverTimestamp(),
   };
 
-  if (params.fcmToken) {
-    payload.fcmToken = params.fcmToken.slice(0, 512);
+  if (params.fcmToken && params.fcmToken.trim().length >= 10) {
+    payload.fcmToken = params.fcmToken.trim().slice(0, 512);
+  }
+  if (params.webPush?.endpoint && params.webPush.p256dh && params.webPush.auth) {
+    payload.endpoint = params.webPush.endpoint.slice(0, 1024);
+    payload.p256dh = params.webPush.p256dh.slice(0, 256);
+    payload.auth = params.webPush.auth.slice(0, 128);
+    payload.platform = params.webPush.platform.slice(0, 32);
+  } else {
+    payload.platform = detectPushPlatform(null).slice(0, 32);
+  }
+  if (params.apnsToken && params.apnsToken.trim().length >= 16) {
+    payload.apnsToken = params.apnsToken.trim().slice(0, 256);
   }
 
   try {

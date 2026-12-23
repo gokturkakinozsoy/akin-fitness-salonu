@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bot,
   Calendar,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +14,7 @@ import {
 import { useAuth } from './contexts/AuthContext';
 import type { GoalId } from './types/fitness';
 import { useNutritionData } from './hooks/useNutritionData';
+import { useWaterReminderScheduler } from './hooks/useWaterReminderScheduler';
 import {
   addDaysToDateStr,
   formatTurkishDate,
@@ -20,11 +22,13 @@ import {
 } from './utils/membershipHelpers';
 import { getGoalNutritionTemplate } from './utils/nutritionHelpers';
 import NutritionDailyOverview from './components/nutrition/NutritionDailyOverview';
+import DietAllergyAndWaterReminderBar from './components/nutrition/DietAllergyAndWaterReminderBar';
 import MealLoggerSection from './components/nutrition/MealLoggerSection';
 import WeeklyNutritionSummarySection from './components/nutrition/WeeklyNutritionSummarySection';
 import NutritionRecommendationsSection from './components/nutrition/NutritionRecommendationsSection';
+import RecipeSuggestionsSection from './components/nutrition/RecipeSuggestionsSection';
 
-type NutritionTab = 'daily' | 'weekly' | 'recommendations';
+type NutritionTab = 'daily' | 'weekly' | 'recipes' | 'recommendations';
 
 export default function NutritionPage() {
   const { t, i18n } = useTranslation();
@@ -48,6 +52,9 @@ export default function NutritionPage() {
     hasCustomTarget,
     effectiveTargets,
     defaultRecommended,
+    dietaryTags,
+    allergyNotes,
+    waterReminder,
     dailyMeals,
     dailyTotals,
     dailyWaterMl,
@@ -56,6 +63,7 @@ export default function NutritionPage() {
     busyId,
     error,
     saveTargets,
+    saveNutritionPreferences,
     addMeal,
     deleteMeal,
     adjustWater,
@@ -68,6 +76,21 @@ export default function NutritionPage() {
     profileWeeklyDays,
     selectedDate
   );
+
+  const {
+    notificationPermission,
+    requestNotificationPermission,
+    sendTestReminder,
+  } = useWaterReminderScheduler({
+    settings: waterReminder,
+    dailyWaterMl,
+    waterTargetMl: effectiveTargets.waterTargetMl,
+    onQuickAddWater: (ml) => adjustWater(ml, todayStr),
+  });
+
+  const nextReminderLabel = waterReminder.enabled
+    ? `her ${waterReminder.intervalMin} dk · ${String(waterReminder.startHour).padStart(2, '0')}:00–${String(waterReminder.endHour).padStart(2, '0')}:00`
+    : null;
 
   if (!currentUser) {
     const guestTemplate = getGoalNutritionTemplate(guestGoalTab, i18n.language);
@@ -247,6 +270,16 @@ export default function NutritionPage() {
 
             <button
               type="button"
+              onClick={() =>
+                navigate('/antrenmanlarim?coach=what_to_eat#ai-koc')
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#00ff66]/12 border border-[#00ff66]/35 text-[#00ff66] hover:bg-[#00ff66]/20 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>Bugün Ne Yesem? (AI)</span>
+            </button>
+            <button
+              type="button"
               onClick={() => navigate('/antrenmanlarim')}
               className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#16191c] border border-white/10 text-[#e2e8f0] hover:border-[#00ff66]/40 hover:text-[#00ff66] transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -298,6 +331,27 @@ export default function NutritionPage() {
           />
         )}
 
+        {/* Diyet/Alerji Filtreleri & Su Hatırlatıcısı */}
+        {!loading && (
+          <DietAllergyAndWaterReminderBar
+            dietaryTags={dietaryTags}
+            allergyNotes={allergyNotes}
+            waterReminder={waterReminder}
+            saving={saving}
+            notificationPermission={notificationPermission}
+            nextReminderLabel={nextReminderLabel}
+            onRequestNotificationPermission={requestNotificationPermission}
+            onTriggerTestReminder={sendTestReminder}
+            onSavePreferences={async (prefs) => {
+              const ok = await saveNutritionPreferences(prefs);
+              if (ok) {
+                showToast('Diyet, alerji ve su hatırlatma ayarlarınız kaydedildi.');
+              }
+              return ok;
+            }}
+          />
+        )}
+
         {/* Sekme Çubuğu */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#16191c] border border-white/10">
@@ -325,6 +379,17 @@ export default function NutritionPage() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('recipes')}
+              className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'recipes'
+                  ? 'bg-[#00ff66] text-[#121416]'
+                  : 'text-[#94a3b8] hover:text-[#e2e8f0]'
+              }`}
+            >
+              Tarif Önerileri
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('recommendations')}
               className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'recommendations'
@@ -347,8 +412,11 @@ export default function NutritionPage() {
         {/* Sekme İçeriği */}
         {activeTab === 'daily' && (
           <MealLoggerSection
+            user={currentUser}
             selectedDate={selectedDate}
             dailyMeals={dailyMeals}
+            dietaryTags={dietaryTags}
+            allergyNotes={allergyNotes}
             saving={saving}
             busyId={busyId}
             onAddMeal={async (input) => {
@@ -367,10 +435,28 @@ export default function NutritionPage() {
             summary={weeklySummary}
             targets={effectiveTargets}
             selectedDate={selectedDate}
+            memberName={
+              currentUser.displayName ||
+              currentUser.email?.split('@')[0] ||
+              'Üye'
+            }
+            dietaryTags={dietaryTags}
+            allergyNotes={allergyNotes}
             onSelectDate={(dateStr) => {
               setSelectedDate(dateStr);
               setActiveTab('daily');
             }}
+          />
+        )}
+
+        {activeTab === 'recipes' && (
+          <RecipeSuggestionsSection
+            selectedDate={selectedDate}
+            dietaryTags={dietaryTags}
+            allergyNotes={allergyNotes}
+            saving={saving}
+            onAddMeal={addMeal}
+            onShowToast={showToast}
           />
         )}
 
@@ -381,6 +467,8 @@ export default function NutritionPage() {
             targets={effectiveTargets}
             weightKg={profileWeightKg}
             heightCm={profileHeightCm}
+            dietaryTags={dietaryTags}
+            allergyNotes={allergyNotes}
             onAddMeal={addMeal}
             onShowToast={showToast}
           />

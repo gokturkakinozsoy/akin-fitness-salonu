@@ -3,6 +3,75 @@ import type { MuscleGroup, RoutineCategory } from '../types/fitness';
 export type BarWeightOption = 20 | 15 | 10 | 0;
 export type SetKind = 'normal' | 'superset' | 'dropset';
 export type SummaryCardFormat = 'story' | 'square';
+export type SummaryCardTheme = 'neon' | 'midnight' | 'gold';
+
+export interface SummaryCardThemePalette {
+  id: SummaryCardTheme;
+  label: string;
+  bg: string;
+  cardBg: string;
+  boxBg: string;
+  border: string;
+  accent: string;
+  secondary: string;
+  glowStart: string;
+  glowMid: string;
+  previewBorderClass: string;
+  previewBgClass: string;
+  previewAccentClass: string;
+  previewSecondaryClass: string;
+}
+
+export const SUMMARY_CARD_THEMES: Record<SummaryCardTheme, SummaryCardThemePalette> = {
+  neon: {
+    id: 'neon',
+    label: 'Karanlık Neon',
+    bg: '#0f1215',
+    cardBg: '#161a1e',
+    boxBg: '#111417',
+    border: 'rgba(0, 255, 102, 0.42)',
+    accent: '#00ff66',
+    secondary: '#38bdf8',
+    glowStart: 'rgba(0, 255, 102, 0.14)',
+    glowMid: 'rgba(56, 189, 248, 0.06)',
+    previewBorderClass: 'border-[#00ff66]/40',
+    previewBgClass: 'bg-[#121416]',
+    previewAccentClass: 'text-[#00ff66]',
+    previewSecondaryClass: 'text-[#38bdf8]',
+  },
+  midnight: {
+    id: 'midnight',
+    label: 'Gece Yarısı',
+    bg: '#0b1120',
+    cardBg: '#111a2e',
+    boxBg: '#0d1526',
+    border: 'rgba(56, 189, 248, 0.42)',
+    accent: '#38bdf8',
+    secondary: '#818cf8',
+    glowStart: 'rgba(56, 189, 248, 0.16)',
+    glowMid: 'rgba(129, 140, 248, 0.08)',
+    previewBorderClass: 'border-sky-400/40',
+    previewBgClass: 'bg-[#0f172a]',
+    previewAccentClass: 'text-sky-400',
+    previewSecondaryClass: 'text-indigo-300',
+  },
+  gold: {
+    id: 'gold',
+    label: 'Şampiyon Altın',
+    bg: '#14110c',
+    cardBg: '#1c1812',
+    boxBg: '#15120d',
+    border: 'rgba(245, 158, 11, 0.45)',
+    accent: '#f59e0b',
+    secondary: '#fde68a',
+    glowStart: 'rgba(245, 158, 11, 0.16)',
+    glowMid: 'rgba(251, 191, 36, 0.06)',
+    previewBorderClass: 'border-amber-400/45',
+    previewBgClass: 'bg-[#18140f]',
+    previewAccentClass: 'text-amber-400',
+    previewSecondaryClass: 'text-amber-200',
+  },
+};
 
 export interface PlateSpec {
   weightKg: number;
@@ -500,8 +569,10 @@ function wrapCanvasText(
 export function renderWorkoutSummaryCardCanvas(
   data: WorkoutSummaryCardData,
   format: SummaryCardFormat,
-  labels: SummaryCardCanvasLabels
+  labels: SummaryCardCanvasLabels,
+  theme: SummaryCardTheme = 'neon'
 ): HTMLCanvasElement {
+  const palette = SUMMARY_CARD_THEMES[theme] || SUMMARY_CARD_THEMES.neon;
   const isStory = format === 'story';
   const width = 1080;
   const height = isStory ? 1920 : 1080;
@@ -513,13 +584,13 @@ export function renderWorkoutSummaryCardCanvas(
   if (!ctx) return canvas;
 
   // Zemin
-  ctx.fillStyle = '#0f1215';
+  ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, width, height);
 
   // Subtle top accent gradient band
-  const grad = ctx.createLinearGradient(0, 0, width, height * 0.45);
-  grad.addColorStop(0, 'rgba(0, 255, 102, 0.12)');
-  grad.addColorStop(0.55, 'rgba(56, 189, 248, 0.05)');
+  const grad = ctx.createLinearGradient(0, 0, width, height * 0.5);
+  grad.addColorStop(0, palette.glowStart);
+  grad.addColorStop(0.55, palette.glowMid);
   grad.addColorStop(1, 'rgba(15, 18, 21, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
@@ -529,20 +600,26 @@ export function renderWorkoutSummaryCardCanvas(
   const cardW = width - pad * 2;
   const cardH = height - pad * 2;
 
-  ctx.fillStyle = '#161a1e';
-  ctx.strokeStyle = 'rgba(0, 255, 102, 0.35)';
+  ctx.fillStyle = palette.cardBg;
+  ctx.strokeStyle = palette.border;
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.roundRect(pad, pad, cardW, cardH, 32);
   ctx.fill();
   ctx.stroke();
 
+  // Üst ince vurgu çizgisi
+  ctx.fillStyle = palette.accent;
+  ctx.beginPath();
+  ctx.roundRect(pad + 54, pad, 160, 6, 3);
+  ctx.fill();
+
   const innerX = pad + 54;
   const innerW = cardW - 108;
   let y = pad + 72;
 
   // Marka & tarih üst satırı
-  ctx.fillStyle = '#00ff66';
+  ctx.fillStyle = palette.accent;
   ctx.font = 'bold 24px sans-serif';
   ctx.fillText(labels.brandTitle, innerX, y);
 
@@ -552,7 +629,7 @@ export function renderWorkoutSummaryCardCanvas(
   ctx.fillText(data.performedDate, innerX + innerW - dateWidth, y);
 
   y += isStory ? 54 : 42;
-  ctx.fillStyle = '#38bdf8';
+  ctx.fillStyle = palette.secondary;
   ctx.font = 'bold 22px sans-serif';
   ctx.fillText(
     `${labels.eyebrow} · ${data.categoryLabel} · ${data.muscleLabel}`,
@@ -601,12 +678,12 @@ export function renderWorkoutSummaryCardCanvas(
     {
       label: labels.setsLabel,
       value: String(data.completedSets),
-      accent: '#00ff66',
+      accent: palette.accent,
     },
     {
       label: labels.volumeLabel,
       value: `${data.totalVolumeKg.toLocaleString('tr-TR')} kg`,
-      accent: '#38bdf8',
+      accent: palette.secondary,
     },
     {
       label: labels.oneRmLabel,
@@ -614,7 +691,7 @@ export function renderWorkoutSummaryCardCanvas(
         data.bestEstimated1RM > 0
           ? `${data.bestEstimated1RM} kg`
           : `${data.heaviestWeightKg} kg`,
-      accent: '#00ff66',
+      accent: palette.accent,
     },
   ];
 
@@ -624,7 +701,7 @@ export function renderWorkoutSummaryCardCanvas(
     const bx = innerX + col * (boxW + gap);
     const by = y + row * (boxH + gap);
 
-    ctx.fillStyle = '#111417';
+    ctx.fillStyle = palette.boxBg;
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -652,7 +729,7 @@ export function renderWorkoutSummaryCardCanvas(
     if (data.dropsetCount > 0) {
       techParts.push(`${labels.dropsetTag}: ${data.dropsetCount}`);
     }
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = palette.secondary;
     ctx.font = 'bold 24px sans-serif';
     ctx.fillText(techParts.join('   ·   '), innerX, y);
     y += isStory ? 48 : 34;
@@ -669,7 +746,7 @@ export function renderWorkoutSummaryCardCanvas(
 
     for (const line of visibleHighlights) {
       const rowH = isStory ? 62 : 44;
-      ctx.fillStyle = '#111417';
+      ctx.fillStyle = palette.boxBg;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -679,8 +756,7 @@ export function renderWorkoutSummaryCardCanvas(
 
       ctx.fillStyle = '#e2e8f0';
       ctx.font = isStory ? '500 24px sans-serif' : '500 20px sans-serif';
-      const trimmed =
-        line.length > 56 ? `${line.slice(0, 53)}...` : line;
+      const trimmed = line.length > 56 ? `${line.slice(0, 53)}...` : line;
       ctx.fillText(trimmed, innerX + 20, y + (isStory ? 2 : 0));
       y += rowH + (isStory ? 14 : 10);
     }
@@ -704,7 +780,7 @@ export function renderWorkoutSummaryCardCanvas(
   ctx.stroke();
 
   if (data.weeklyStreak && data.weeklyStreak > 0) {
-    ctx.fillStyle = '#00ff66';
+    ctx.fillStyle = palette.accent;
     ctx.font = 'bold 24px sans-serif';
     ctx.fillText(labels.streakText, innerX, footerY);
   }
@@ -725,6 +801,26 @@ export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null>
       resolve(null);
     }
   });
+}
+
+export async function copyCanvasPngToClipboard(
+  canvas: HTMLCanvasElement
+): Promise<boolean> {
+  try {
+    const blob = await canvasToPngBlob(canvas);
+    if (
+      !blob ||
+      typeof ClipboardItem === 'undefined' ||
+      !navigator.clipboard ||
+      typeof navigator.clipboard.write !== 'function'
+    ) {
+      return false;
+    }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function downloadCanvasPng(

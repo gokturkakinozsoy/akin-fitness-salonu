@@ -1081,10 +1081,13 @@ test.describe('Kritik Kullanıcı Akışları E2E', () => {
 
     const receiptDialog = page.getByRole('dialog');
     await expect(receiptDialog).toBeVisible({ timeout: 15000 });
-    expect(capturedCheckoutBody).toEqual({
+    expect(capturedCheckoutBody).toMatchObject({
       provider: 'stripe',
       purpose: 'membership',
       packageId: 'quarterly',
+      pricingTier: 'standart',
+      autoRenew: false,
+      installmentCount: 1,
     });
 
     await expect(receiptDialog.getByText('Ödeme Makbuzu (PDF)')).toBeVisible();
@@ -1117,5 +1120,106 @@ test.describe('Kritik Kullanıcı Akışları E2E', () => {
     await page.getByRole('button', { name: 'Makbuz PDF' }).first().click();
     await expect(receiptDialog).toBeVisible();
     await expect(receiptDialog.getByText(/AF-2026-E2E99900/)).toBeVisible();
+  });
+
+  test('referans, öğrenci/kurumsal tarife, taksit, otomatik yenileme ve e-Arşiv Fatura PDF akışı', async ({
+    page,
+  }) => {
+    await signInThroughUi(page, { displayName: 'E2E Abone Üye' });
+
+    let capturedCheckoutBody: Record<string, unknown> | null = null;
+
+    await page.route('**/api/payments/providers', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          stripeConfigured: true,
+          iyzicoConfigured: true,
+          iyzicoMode: 'sandbox',
+          activeProviders: ['iyzico', 'stripe'],
+        }),
+      });
+    });
+
+    await page.route('**/api/payments/checkout', async (route) => {
+      capturedCheckoutBody = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          mode: 'redirect',
+          provider: 'iyzico',
+          checkoutUrl:
+            '/uyelik?posStatus=success&posProvider=iyzico&token=iyz_tok_growth_888',
+        }),
+      });
+    });
+
+    await page.route('**/api/payments/verify', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          verified: true,
+          provider: 'iyzico',
+          providerTransactionId: 'iyz_tx_growth_888',
+          receiptNumber: 'AF-2026-GRW88800',
+          paidAmountTry: 3120,
+          originalAmountTry: 3900,
+          discountAmountTry: 780,
+          currency: 'TRY',
+          purpose: 'membership',
+          packageId: 'quarterly',
+          pricingTier: 'ogrenci',
+          autoRenew: true,
+          installmentCount: 6,
+          monthlyInstallmentTry: 520,
+          eArchiveInvoiceNo: 'AFA2026000008880',
+          eArchiveEttn: '88888888-4444-4000-8000-111111111111',
+          cardLast4: '5511',
+          cardBrand: 'MASTERCARD',
+        }),
+      });
+    });
+
+    await page.goto('/uyelik');
+    await expect(page.getByTestId('checkout-pricing-controls')).toBeVisible();
+    await expect(page.getByTestId('referral-program-card')).toBeVisible();
+
+    // 1. Öğrenci (-%20) tarifesini seç ve 3 Aylık paketin 3.900 TL -> 3.120 TL olduğunu doğrula
+    await page.getByTestId('tier-btn-ogrenci').click();
+    await expect(page.getByTestId('pkg-price-quarterly')).toContainText('3.120');
+
+    // 2. Otomatik yenileme ve 6 Taksit seç
+    await page.getByTestId('auto-renew-checkbox').check();
+    await page.getByTestId('installment-btn-6').click();
+
+    // 3. Satın almayı başlat ve checkout payload'ının tüm alanları taşıdığını doğrula
+    await page.getByRole('button', { name: 'Üyeliği Başlat' }).nth(1).click();
+
+    const modal = page.getByRole('dialog');
+    await expect(modal).toBeVisible({ timeout: 15000 });
+    expect(capturedCheckoutBody).toMatchObject({
+      provider: 'iyzico',
+      purpose: 'membership',
+      packageId: 'quarterly',
+      pricingTier: 'ogrenci',
+      autoRenew: true,
+      installmentCount: 6,
+    });
+
+    // 4. e-Arşiv Fatura sekmesine geç ve e-Arşiv PDF indir
+    await modal.getByRole('button', { name: /e-Arşiv Fatura \(GİB\)/i }).click();
+    await expect(modal.getByText(/AFA2026000008880/)).toBeVisible();
+    await expect(modal.getByText(/6 Taksit/i)).toBeVisible();
+
+    const [eArchiveDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      modal.getByRole('button', { name: /e-Arşiv Fatura PDF İndir/i }).click(),
+    ]);
+    expect(eArchiveDownload.suggestedFilename()).toBe(
+      'akin-fitness-e-arsiv-fatura-AFA2026000008880.pdf'
+    );
   });
 });

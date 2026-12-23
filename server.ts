@@ -4,7 +4,10 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { mountApiRoutes } from './api/_lib/router';
-import { injectRouteSeoIntoHtml } from './shared/seo/routeMeta';
+import {
+  buildSitemapXml,
+  injectRouteSeoIntoHtml,
+} from './shared/seo/routeMeta';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,8 +56,38 @@ async function startServer() {
     res.status(204).end();
   });
 
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = resolveRequestOrigin(req);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.type('application/xml; charset=utf-8').send(buildSitemapXml(origin));
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    const origin = resolveRequestOrigin(req);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res
+      .type('text/plain; charset=utf-8')
+      .send(
+        [
+          'User-agent: *',
+          'Allow: /',
+          'Disallow: /yonetim',
+          'Disallow: /antrenor',
+          'Disallow: /profil',
+          'Disallow: /antrenmanlarim',
+          'Disallow: /favoriler',
+          'Disallow: /paylas',
+          'Disallow: /giris',
+          'Disallow: /kayit',
+          `Sitemap: ${origin}/sitemap.xml`,
+          '',
+        ].join('\n')
+      );
+  });
+
   app.use(
     express.json({
+      limit: '5mb',
       verify: (req, _res, buf) => {
         (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
       },

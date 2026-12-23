@@ -192,8 +192,8 @@ export const PushNotificationDispatchSchema = z.object({
     .string()
     .trim()
     .max(120)
-    .refine((v) => v.startsWith('/'), {
-      message: 'Yalnızca uygulama içi göreli yol desteklenir.',
+    .refine((v) => v.startsWith('/') && !v.startsWith('//'), {
+      message: 'Yalnızca uygulama içi güvenli göreli yol desteklenir.',
     })
     .optional()
     .default('/profil'),
@@ -247,9 +247,52 @@ export const PaymentCheckoutSchema = z.object({
     .trim()
     .regex(/^[a-zA-Z0-9_\-]{3,128}$/, 'Geçersiz aidat ödeme kimliği.')
     .optional(),
+  couponCode: z.string().trim().max(32, 'Kupon kodu en fazla 32 karakter olabilir.').optional(),
+  pricingTier: z.enum(['standart', 'ogrenci', 'kurumsal']).optional(),
+  referralCode: z.string().trim().max(32, 'Davet kodu en fazla 32 karakter olabilir.').optional(),
+  autoRenew: z.boolean().optional(),
+  installmentCount: z
+    .union([
+      z.literal(1),
+      z.literal(2),
+      z.literal(3),
+      z.literal(6),
+      z.literal(9),
+      z.literal(12),
+    ])
+    .optional(),
+  isFirstMembership: z.boolean().optional(),
+  billingTaxId: z
+    .string()
+    .trim()
+    .regex(/^[0-9]{10,11}$/, 'VKN 10, TCKN 11 rakamdan oluşmalıdır.')
+    .optional()
+    .or(z.literal('')),
+  billingTitle: z.string().trim().max(120).optional(),
+  billingTaxOffice: z.string().trim().max(80).optional(),
 });
 
 export type PaymentCheckoutPayload = z.infer<typeof PaymentCheckoutSchema>;
+
+export const CouponValidateSchema = z.object({
+  packageId: z.enum(['monthly', 'quarterly', 'semiannual', 'yearly']),
+  couponCode: z.string().trim().max(32).optional(),
+  pricingTier: z.enum(['standart', 'ogrenci', 'kurumsal']).optional(),
+  referralCode: z.string().trim().max(32).optional(),
+  installmentCount: z
+    .union([
+      z.literal(1),
+      z.literal(2),
+      z.literal(3),
+      z.literal(6),
+      z.literal(9),
+      z.literal(12),
+    ])
+    .optional(),
+  isFirstMembership: z.boolean().optional(),
+});
+
+export type CouponValidatePayload = z.infer<typeof CouponValidateSchema>;
 
 export const PaymentVerifySchema = z.object({
   provider: z.enum(['stripe', 'iyzico']),

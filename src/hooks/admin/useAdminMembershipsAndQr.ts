@@ -16,10 +16,19 @@ import {
   lookupMemberMembershipAndProfile,
   markAidatPaymentPaid,
   purchaseOrRenewMembership,
+  recordFailedRenewalPayment,
   recordGymCheckIn,
   recordGymCheckOut,
+  recoverFailedMembershipPayment,
   saveMembershipPackageConfig,
 } from '../../services/membershipService';
+import {
+  deletePromoCoupon,
+  savePromoCoupon,
+  type SavePromoCouponInput,
+  seedDefaultCampaignCoupons,
+  togglePromoCouponActive,
+} from '../../services/couponService';
 import { createNotification } from '../../services/notificationService';
 import type {
   CheckInEntryMethod,
@@ -29,6 +38,8 @@ import type {
   MembershipPaymentDoc,
   MembershipStatus,
   PaymentMethod,
+  PromoCouponDoc,
+  ReferralRecordDoc,
   UserMembershipDoc,
 } from '../../types/fitness';
 import {
@@ -127,6 +138,46 @@ export function useAdminMembershipsAndQr(
         return list;
       },
     });
+
+  const { data: adminCoupons } = useFirestoreCollectionQuery<PromoCouponDoc>({
+    queryKey: ['adminPromoCoupons', user.uid],
+    firestorePath: 'promoCoupons',
+    initialData: [],
+    buildQuery: () => query(collection(db, 'promoCoupons'), limit(100)),
+    mapSnapshot: (snapshot) => {
+      const list: PromoCouponDoc[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<PromoCouponDoc, 'id'>),
+        });
+      });
+      list.sort(
+        (a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0)
+      );
+      return list;
+    },
+  });
+
+  const { data: adminReferrals } = useFirestoreCollectionQuery<ReferralRecordDoc>({
+    queryKey: ['adminReferrals', user.uid],
+    firestorePath: 'referrals',
+    initialData: [],
+    buildQuery: () => query(collection(db, 'referrals'), limit(150)),
+    mapSnapshot: (snapshot) => {
+      const list: ReferralRecordDoc[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<ReferralRecordDoc, 'id'>),
+        });
+      });
+      list.sort(
+        (a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0)
+      );
+      return list;
+    },
+  });
 
   const todayCheckInsCount = useMemo(
     () => adminCheckIns.filter((c) => c.checkInDate === todayDateStr).length,
@@ -390,11 +441,168 @@ export function useAdminMembershipsAndQr(
     }
   };
 
+  const handleSavePromoCoupon = async (input: SavePromoCouponInput) => {
+    setBusyMembershipKey('coupon_save');
+    try {
+      const saved = await savePromoCoupon(input, resolvedAdminName);
+      void recordAdminAuditLog({
+        actorId: user.uid,
+        actorName: resolvedAdminName,
+        actionType: 'coupon_create',
+        targetType: 'coupon',
+        targetId: saved.code,
+        targetTitle: saved.title,
+        summary: `${saved.code} kampanya/kuponu kaydedildi (${saved.kind}).`,
+      });
+    } finally {
+      setBusyMembershipKey(null);
+    }
+  };
+
+  const handleTogglePromoCoupon = async (code: string, nextActive: boolean) => {
+    setBusyMembershipKey(`coupon_${code}`);
+    try {
+      await togglePromoCouponActive(code, nextActive);
+      void recordAdminAuditLog({
+        actorId: user.uid,
+        actorName: resolvedAdminName,
+        actionType: 'coupon_update',
+        targetType: 'coupon',
+        targetId: code,
+        targetTitle: code,
+        summary: `${code} kuponu ${nextActive ? 'aktif' : 'pasif'} yapıldı.`,
+      });
+    } finally {
+      setBusyMembershipKey(null);
+    }
+  };
+
+  const handleDeletePromoCoupon = async (code: string) => {
+    setBusyMembershipKey(`coupon_${code}`);
+    try {
+      await deletePromoCoupon(code);
+      void recordAdminAuditLog({
+        actorId: user.uid,
+        actorName: resolvedAdminName,
+        actionType: 'coupon_update',
+        targetType: 'coupon',
+        targetId: code,
+        targetTitle: code,
+        summary: `${code} kuponu silindi.`,
+      });
+    } finally {
+      setBusyMembershipKey(null);
+    }
+  };
+
+  const handleSeedDefaultCoupons = async () => {
+    setBusyMembershipKey('coupon_seed');
+    try {
+      const count = await seedDefaultCampaignCoupons(resolvedAdminName);
+      void recordAdminAuditLog({
+        actorId: user.uid,
+        actorName: resolvedAdminName,
+        actionType: 'coupon_create',
+        targetType: 'coupon',
+        targetId: 'default_coupons',
+        targetTitle: 'Hazır Kampanya Kuponları',
+        itemCount: count,
+        summary: `${count} hazır kampanya/hediye çeki kuponu yüklendi.`,
+      });
+    } finally {
+      setBusyMembershipKey(null);
+    }
+  };
+
+  const handleRecordFailedRenewal = async (
+    membership: UserMembershipDoc,
+    reason: string = 'Kart limiti yetersiz veya 3D Secure doğrulaması tamamlanamadı.'
+  ) => {
+    setBusyMembershipKey(`dunning_${membership.userId}`);
+    try {
+      const res = await recordFailedRenewalPayment({
+        userId: membership.userId,
+        memberName: membership.memberName,
+        membership,
+        reason,
+      });
+      void createNotification({
+        recipientUserId: membership.userId,
+        senderId: user.uid,
+        senderName: resolvedAdminName,
+        type: 'payment_failed',
+        title: 'Otomatik Yenileme Ödemesi Başarısız',
+        message: `${membership.packageName} aboneliğinizin tahsilatı alınamadı. ${res.graceUntil} tarihine kadar Üyeliğim sayfasından ödemeyi kurtarabilirsiniz.`,
+        actionView: 'membership',
+        relatedId: res.paymentId,
+      });
+      void recordAdminAuditLog({
+        actorId: user.uid,
+        actorName: resolvedAdminName,
+        actionType: 'dunning_trigger',
+        targetType: 'membership',
+        targetId: membership.userId,
+        targetTitle: membership.memberName,
+        summary: `${membership.memberName} için başarısız yenileme kurtarma kaydı oluşturuldu (son tarih: ${res.graceUntil}).`,
+      });
+    } finally {
+      setBusyMembershipKey(null);
+    }
+  };
+
+  const handleRecoverFailedAdminPayment = async (
+    payment: MembershipPaymentDoc,
+    paymentMethod: PaymentMethod
+  ) => {
+    setBusyMembershipKey(`recover_${payment.id}`);
+    try {
+      const targetMem =
+        adminMemberships.find((m) => m.userId === payment.userId) ?? null;
+      await recoverFailedMembershipPayment({
+        userId: payment.userId,
+        paymentId: payment.id,
+        paymentMethod,
+        membership: targetMem,
+      });
+      void recordAdminAuditLog({
+        actorId: user.uid,
+        actorName: resolvedAdminName,
+        actionType: 'membership_update',
+        targetType: 'membership',
+        targetId: payment.userId,
+        targetTitle: payment.memberName,
+        summary: `${payment.memberName} başarısız yenileme ödemesi (${payment.amountTry} TL) kurtarıldı.`,
+      });
+    } finally {
+      setBusyMembershipKey(null);
+    }
+  };
+
+  const handleSendRenewalReminder = async (membership: UserMembershipDoc) => {
+    setBusyMembershipKey(`rem_ren_${membership.userId}`);
+    try {
+      await createNotification({
+        recipientUserId: membership.userId,
+        senderId: user.uid,
+        senderName: resolvedAdminName,
+        type: 'renewal_reminder',
+        title: 'Otomatik Yenileme Hatırlatması',
+        message: `${membership.packageName} aboneliğiniz ${membership.nextBillingDate || membership.endDate} tarihinde otomatik olarak yenilenecektir.`,
+        actionView: 'membership',
+        relatedId: membership.packageId,
+      });
+    } finally {
+      setBusyMembershipKey(null);
+    }
+  };
+
   return {
     adminPackages,
     adminMemberships,
     adminPayments,
     adminCheckIns,
+    adminCoupons,
+    adminReferrals,
     todayCheckInsCount,
     membershipsLoading,
     checkInsLoading,
@@ -410,5 +618,12 @@ export function useAdminMembershipsAndQr(
     handleCollectAidatPayment,
     handleSendDuesReminder,
     handleSendInactivityReminder,
+    handleSavePromoCoupon,
+    handleTogglePromoCoupon,
+    handleDeletePromoCoupon,
+    handleSeedDefaultCoupons,
+    handleRecordFailedRenewal,
+    handleRecoverFailedAdminPayment,
+    handleSendRenewalReminder,
   };
 }

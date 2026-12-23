@@ -34,9 +34,54 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const event = req.body as { type?: string; id?: string };
+  const event = req.body as {
+    type?: string;
+    id?: string;
+    data?: {
+      object?: {
+        id?: string;
+        subscription?: string;
+        customer_email?: string;
+        amount_due?: number;
+        amount_paid?: number;
+        attempt_count?: number;
+        next_payment_attempt?: number | null;
+        status?: string;
+        metadata?: Record<string, string>;
+        last_payment_error?: { message?: string };
+      };
+    };
+  };
+
+  const eventType = event?.type || 'unknown';
+  const obj = event?.data?.object;
+
+  let action:
+    | 'subscription_renewed'
+    | 'dunning_payment_failed'
+    | 'subscription_cancelled'
+    | 'subscription_updated'
+    | 'checkout_completed'
+    | 'ignored' = 'ignored';
+
+  if (eventType === 'invoice.payment_failed') {
+    action = 'dunning_payment_failed';
+  } else if (eventType === 'invoice.paid') {
+    action = 'subscription_renewed';
+  } else if (eventType === 'customer.subscription.deleted') {
+    action = 'subscription_cancelled';
+  } else if (eventType === 'customer.subscription.updated') {
+    action = 'subscription_updated';
+  } else if (eventType === 'checkout.session.completed') {
+    action = 'checkout_completed';
+  }
+
   res.status(200).json({
     received: true,
-    eventType: event?.type || 'unknown',
+    eventType,
+    action,
+    subscriptionId: obj?.subscription || (eventType.startsWith('customer.subscription.') ? obj?.id : undefined),
+    attemptCount: obj?.attempt_count,
+    failureReason: obj?.last_payment_error?.message,
   });
 }

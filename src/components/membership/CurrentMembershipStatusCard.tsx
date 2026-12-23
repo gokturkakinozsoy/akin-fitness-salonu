@@ -25,6 +25,7 @@ interface CurrentMembershipStatusCardProps {
   onScrollToPackages: () => void;
   onFreezeSubmit: (reason: string) => Promise<void>;
   onUnfreeze: () => Promise<void>;
+  onToggleAutoRenew?: (nextAutoRenew: boolean) => Promise<void>;
 }
 
 export default function CurrentMembershipStatusCard({
@@ -36,6 +37,7 @@ export default function CurrentMembershipStatusCard({
   onScrollToPackages,
   onFreezeSubmit,
   onUnfreeze,
+  onToggleAutoRenew,
 }: CurrentMembershipStatusCardProps) {
   const { t } = useTranslation();
   const [freezeReasonInput, setFreezeReasonInput] = useState('');
@@ -47,6 +49,13 @@ export default function CurrentMembershipStatusCard({
     setShowFreezeForm(false);
     setFreezeReasonInput('');
   };
+
+  const tierLabel =
+    membership?.pricingTier === 'ogrenci'
+      ? 'Öğrenci Tarifesi'
+      : membership?.pricingTier === 'kurumsal'
+      ? 'Kurumsal Tarife'
+      : null;
 
   return (
     <div className="lg:col-span-5 bg-[#1a1d20] border border-white/[0.08] rounded-xl p-6 space-y-5">
@@ -121,6 +130,70 @@ export default function CurrentMembershipStatusCard({
                 {formatCurrencyTry(membership.priceTry)}
               </p>
             </div>
+          </div>
+
+          <div className="bg-[#121416] border border-white/[0.06] rounded-lg p-3.5 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[#e2e8f0] font-semibold">
+                  Otomatik Yenileme:{' '}
+                  <span
+                    className={
+                      membership.autoRenew ? 'text-[#00ff66]' : 'text-[#94a3b8]'
+                    }
+                  >
+                    {membership.autoRenew ? 'Açık' : 'Kapalı'}
+                  </span>
+                </p>
+                <p className="text-[11px] text-[#94a3b8] mt-0.5">
+                  {membership.autoRenew
+                    ? `${
+                        membership.subscriptionProvider === 'stripe'
+                          ? 'Stripe Abonelik'
+                          : 'iyzico Abonelik'
+                      } · Sonraki tahsilat: ${formatTurkishDate(
+                        membership.nextBillingDate || membership.endDate
+                      )}`
+                    : 'Dönem bitiminde manuel yenileme yapılır.'}
+                </p>
+              </div>
+              {onToggleAutoRenew && (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void onToggleAutoRenew(!membership.autoRenew)}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
+                    membership.autoRenew
+                      ? 'bg-[#1a1d20] text-[#e2e8f0] border-white/[0.12] hover:border-red-400/50 hover:text-red-300'
+                      : 'bg-[#00ff66]/10 text-[#00ff66] border-[#00ff66]/35 hover:bg-[#00ff66]/20'
+                  }`}
+                >
+                  {membership.autoRenew ? 'Durdur' : 'Aktifleştir'}
+                </button>
+              )}
+            </div>
+
+            {(tierLabel ||
+              (membership.installmentCount && membership.installmentCount > 1) ||
+              (membership.referralBonusDaysEarned &&
+                membership.referralBonusDaysEarned > 0) ||
+              membership.couponCode) && (
+              <p className="pt-2 border-t border-white/[0.06] text-[11px] text-[#94a3b8] flex flex-wrap items-center gap-x-2 gap-y-1">
+                {tierLabel && <span className="text-[#e2e8f0]">{tierLabel}</span>}
+                {membership.installmentCount && membership.installmentCount > 1 && (
+                  <span>· {membership.installmentCount} Taksit</span>
+                )}
+                {membership.couponCode && (
+                  <span>· Kupon: {membership.couponCode}</span>
+                )}
+                {membership.referralBonusDaysEarned &&
+                membership.referralBonusDaysEarned > 0 ? (
+                  <span className="text-[#00ff66] font-semibold">
+                    · +{membership.referralBonusDaysEarned} Gün Davet Hediyesi
+                  </span>
+                ) : null}
+              </p>
+            )}
           </div>
 
           {membership.status === 'dondurulmuş' && (

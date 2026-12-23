@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowRight, Bot, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { GYM_IMAGES } from '../../data/equipment';
@@ -109,6 +109,14 @@ export default function SalonExperienceSection() {
               >
                 <Sparkles className="w-4 h-4" />
                 <span>{t('experience.createPlanBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/antrenmanlarim#ai-koc')}
+                className="w-full py-2.5 px-4 text-xs font-semibold rounded-xl bg-[#121416] text-[#e2e8f0] border border-white/[0.12] hover:border-[#00ff66]/45 hover:text-[#00ff66] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Bot className="w-4 h-4 text-[#00ff66]" />
+                <span>AI Koç Sohbeti &amp; Plan Hafifletme</span>
               </button>
               <span className="text-xs text-[#94a3b8] text-center">
                 {t('experience.dailyQuotaNote')}

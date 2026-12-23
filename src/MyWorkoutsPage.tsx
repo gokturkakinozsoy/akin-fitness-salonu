@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   collection,
   deleteDoc,
@@ -13,11 +13,12 @@ import {
 } from 'firebase/firestore';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, CheckCircle2, Dumbbell, Plus, Salad } from 'lucide-react';
+import { Activity, AlertCircle, Bot, CheckCircle2, Dumbbell, MessageSquareHeart, Plus, Salad } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { useAuth } from './contexts/AuthContext';
 import { useGymStatus } from './contexts/GymStatusContext';
 import type {
+  AiCoachIntent,
   RoutineStatus,
   SharedRoutineDoc,
   TrainerProgramDoc,
@@ -29,8 +30,10 @@ import { useMemberCoaching } from './hooks/useMemberCoaching';
 import { useNutritionData } from './hooks/useNutritionData';
 import { applyProgressiveOverloadToRoutine } from './utils/progressiveOverload';
 import DailyWaterWidget from './components/nutrition/DailyWaterWidget';
+import AiCoachChatSection from './components/workouts/AiCoachChatSection';
 import WorkoutTrackerSection from './components/workouts/WorkoutTrackerSection';
 import PerformanceAnalyticsSection from './components/workouts/PerformanceAnalyticsSection';
+import BodyAnalysisHubSection from './components/workouts/BodyAnalysisHubSection';
 import MemberCoachingSection from './components/workouts/MemberCoachingSection';
 import MonthlyChallengesSection from './components/challenges/MonthlyChallengesSection';
 import ShareableSummaryModal from './components/workouts/ShareableSummaryModal';
@@ -53,6 +56,36 @@ export default function MyWorkoutsPage() {
 function MyWorkoutsContent({ user }: { user: User }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const coachParam = searchParams.get('coach');
+  const initialCoachIntent: AiCoachIntent | null =
+    coachParam === 'weekly_summary' ||
+    coachParam === 'what_to_eat' ||
+    coachParam === 'deload_plan' ||
+    coachParam === 'chat'
+      ? coachParam
+      : null;
+
+  useEffect(() => {
+    if (location.hash === '#ai-koc' || initialCoachIntent) {
+      const timer = window.setTimeout(() => {
+        document
+          .getElementById('ai-koc')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+    if (location.hash === '#vucut-analizi') {
+      const timer = window.setTimeout(() => {
+        document
+          .getElementById('vucut-analizi')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [location.hash, initialCoachIntent]);
+
   const {
     profileWeeklyDays,
     profileWeightKg,
@@ -138,9 +171,12 @@ function MyWorkoutsContent({ user }: { user: User }) {
   } = useMemberCoaching(user);
 
   const {
+    mealLogs,
+    waterLogs,
     dailyWaterMl,
     effectiveTargets: nutritionTargets,
     busyId: nutritionBusyId,
+    addMeal,
     adjustWater,
     setWaterAmount,
   } = useNutritionData(
@@ -294,11 +330,43 @@ function MyWorkoutsContent({ user }: { user: User }) {
           <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
             <button
               type="button"
+              onClick={() =>
+                document
+                  .getElementById('ai-koc')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+              className="px-4 py-2.5 text-xs font-semibold bg-[#00ff66]/12 text-[#00ff66] border border-[#00ff66]/35 rounded-lg hover:bg-[#00ff66]/20 transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Bot className="w-4 h-4" />
+              <span>AI Koç</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById('vucut-analizi')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+              className="px-4 py-2.5 text-xs font-semibold bg-[#1a1d20] text-[#e2e8f0] border border-white/[0.1] rounded-lg hover:border-[#00ff66] hover:text-[#00ff66] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Activity className="w-4 h-4 text-[#00ff66]" />
+              <span>Vücut Analizi</span>
+            </button>
+            <button
+              type="button"
               onClick={() => navigate('/beslenme')}
               className="px-4 py-2.5 text-xs font-semibold bg-[#1a1d20] text-[#e2e8f0] border border-white/[0.1] rounded-lg hover:border-[#00ff66] hover:text-[#00ff66] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Salad className="w-4 h-4 text-[#00ff66]" />
               <span>{t('workouts.nutritionBtn')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/geri-bildirim')}
+              className="px-4 py-2.5 text-xs font-semibold bg-[#1a1d20] text-[#e2e8f0] border border-white/[0.1] rounded-lg hover:border-[#00ff66] hover:text-[#00ff66] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <MessageSquareHeart className="w-4 h-4 text-[#00ff66]" />
+              <span>Geri Bildirim & NPS</span>
             </button>
             <button
               type="button"
@@ -338,6 +406,7 @@ function MyWorkoutsContent({ user }: { user: User }) {
               setFocusModeRoutine(routines[0] ?? null);
               setFocusModeOpen(true);
             }}
+            onOpenFeedbackPage={() => navigate('/geri-bildirim')}
           />
         </div>
 
@@ -349,6 +418,22 @@ function MyWorkoutsContent({ user }: { user: User }) {
           onAdjustWater={(delta) => adjustWater(delta)}
           onSetWaterAmount={(ml) => setWaterAmount(ml)}
           onOpenNutritionPage={() => navigate('/beslenme')}
+        />
+
+        <AiCoachChatSection
+          user={user}
+          goal={selectedGoal}
+          profileWeightKg={profileWeightKg}
+          profileHeightCm={profileHeightCm}
+          profileWeeklyDays={profileWeeklyDays}
+          routines={routines}
+          workoutLogs={workoutLogs}
+          weeklyStreak={workoutStats.weeklyStreak}
+          mealLogs={mealLogs}
+          waterLogs={waterLogs}
+          nutritionTargets={nutritionTargets}
+          initialPromptIntent={initialCoachIntent}
+          onAddMeal={addMeal}
         />
 
         <PerformanceAnalyticsSection
@@ -375,6 +460,11 @@ function MyWorkoutsContent({ user }: { user: User }) {
           }}
         />
 
+        <BodyAnalysisHubSection
+          user={user}
+          profileWeightKg={profileWeightKg}
+        />
+
         <MonthlyChallengesSection
           currentUser={user}
           isAdmin={userRole === 'yonetici'}
@@ -383,6 +473,7 @@ function MyWorkoutsContent({ user }: { user: User }) {
         />
 
         <MemberCoachingSection
+          currentUser={user}
           assignment={coachingAssignment}
           programs={coachingPrograms}
           feedbacks={coachingFeedbacks}

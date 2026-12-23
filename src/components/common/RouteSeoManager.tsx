@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
+  resolveRouteJsonLd,
   resolveRouteSeoMeta,
   type SupportedLang,
 } from '../../../shared/seo/routeMeta';
@@ -34,6 +35,23 @@ function upsertCanonical(href: string) {
   link.setAttribute('href', href);
 }
 
+function upsertRouteJsonLd(payload: Record<string, unknown> | null) {
+  const existing = document.head.querySelector<HTMLScriptElement>(
+    'script[data-route-jsonld="true"]'
+  );
+  if (!payload) {
+    existing?.remove();
+    return;
+  }
+  const script = existing ?? document.createElement('script');
+  script.type = 'application/ld+json';
+  script.setAttribute('data-route-jsonld', 'true');
+  script.textContent = JSON.stringify(payload);
+  if (!existing) {
+    document.head.appendChild(script);
+  }
+}
+
 export default function RouteSeoManager() {
   const { pathname } = useLocation();
   const { i18n } = useTranslation();
@@ -60,6 +78,7 @@ export default function RouteSeoManager() {
     upsertMetaTag('name', 'twitter:title', meta.title);
     upsertMetaTag('name', 'twitter:description', meta.description);
     upsertCanonical(canonicalUrl);
+    upsertRouteJsonLd(resolveRouteJsonLd(pathname, origin));
   }, [pathname, lang]);
 
   return null;

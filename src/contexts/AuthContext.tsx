@@ -29,7 +29,21 @@ export const VIEW_TO_PATH: Record<AppView, string> = {
   register: '/kayit',
   'forgot-password': '/sifremi-unuttum',
   kvkk: '/kvkk',
+  blog: '/blog',
+  faq: '/sss',
+  gallery: '/galeri',
+  'virtual-tour': '/sanal-tur',
+  'local-seo': '/kadikoy-fitness-salonu',
+  feedback: '/geri-bildirim',
 };
+
+const LOCAL_SEO_PATHS = [
+  '/kadikoy-fitness-salonu',
+  '/bagdat-caddesi-spor-salonu',
+  '/atasehir-fitness-salonu',
+  '/uskudar-fitness-salonu',
+  '/besiktas-spor-salonu',
+];
 
 export function getAppViewFromPathname(pathname: string): AppView {
   if (pathname.startsWith('/kesfet') || pathname.startsWith('/rutin/')) {
@@ -49,6 +63,12 @@ export function getAppViewFromPathname(pathname: string): AppView {
   if (pathname.startsWith('/kayit')) return 'register';
   if (pathname.startsWith('/sifremi-unuttum')) return 'forgot-password';
   if (pathname.startsWith('/kvkk')) return 'kvkk';
+  if (pathname.startsWith('/blog')) return 'blog';
+  if (pathname.startsWith('/sss')) return 'faq';
+  if (pathname.startsWith('/galeri')) return 'gallery';
+  if (pathname.startsWith('/sanal-tur')) return 'virtual-tour';
+  if (pathname.startsWith('/geri-bildirim')) return 'feedback';
+  if (LOCAL_SEO_PATHS.some((p) => pathname.startsWith(p))) return 'local-seo';
   return 'main';
 }
 

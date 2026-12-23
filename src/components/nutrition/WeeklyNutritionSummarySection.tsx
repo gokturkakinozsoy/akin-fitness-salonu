@@ -1,17 +1,34 @@
-import React from 'react';
-import { CalendarDays, CheckCircle2, Droplets, Flame, TrendingUp } from 'lucide-react';
+import React, { useMemo } from 'react';
+import {
+  CalendarDays,
+  CheckCircle2,
+  Download,
+  Droplets,
+  FileText,
+  Flame,
+  TrendingUp,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { DietaryFilterTag } from '../../types/fitness';
 import {
   getLocalizedShortDayLabel,
   type MacroTargetsValues,
   type WeeklyNutritionSummary,
 } from '../../utils/nutritionHelpers';
+import {
+  computeWeeklyNutritionAnalytics,
+  downloadWeeklyNutritionCsv,
+  downloadWeeklyNutritionReportPdf,
+} from '../../utils/weeklyNutritionReportPdf';
 
 interface WeeklyNutritionSummarySectionProps {
   summary: WeeklyNutritionSummary;
   targets: MacroTargetsValues;
   selectedDate: string;
   onSelectDate: (dateStr: string) => void;
+  memberName?: string;
+  dietaryTags?: DietaryFilterTag[];
+  allergyNotes?: string;
 }
 
 export default function WeeklyNutritionSummarySection({
@@ -19,9 +36,18 @@ export default function WeeklyNutritionSummarySection({
   targets,
   selectedDate,
   onSelectDate,
+  memberName = 'Üye',
+  dietaryTags = [],
+  allergyNotes = '',
 }: WeeklyNutritionSummarySectionProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language.startsWith('en') ? 'en-US' : 'tr-TR';
+
+  const analytics = useMemo(
+    () => computeWeeklyNutritionAnalytics(summary, targets),
+    [summary, targets]
+  );
+
   const maxChartCalories = Math.max(
     targets.dailyCalorieTarget * 1.15,
     ...summary.days.map((d) => d.calories),
@@ -32,8 +58,84 @@ export default function WeeklyNutritionSummarySection({
     Math.max(5, Math.round((targets.dailyCalorieTarget / maxChartCalories) * 100))
   );
 
+  const adherenceBars = [
+    {
+      label: 'Kalori Uyumu',
+      pct: analytics.calorieAdherencePct,
+      detail: `${summary.avgCalories} / ${targets.dailyCalorieTarget} kcal`,
+      barClass: 'bg-[#00ff66]',
+    },
+    {
+      label: 'Protein Uyumu',
+      pct: analytics.proteinAdherencePct,
+      detail: `${summary.avgProteinG} / ${targets.proteinTargetG} g`,
+      barClass: 'bg-emerald-400',
+    },
+    {
+      label: 'Karbonhidrat Uyumu',
+      pct: analytics.carbsAdherencePct,
+      detail: `${summary.avgCarbsG} / ${targets.carbsTargetG} g`,
+      barClass: 'bg-cyan-400',
+    },
+    {
+      label: 'Yağ Uyumu',
+      pct: analytics.fatAdherencePct,
+      detail: `${summary.avgFatG} / ${targets.fatTargetG} g`,
+      barClass: 'bg-amber-400',
+    },
+    {
+      label: 'Hidrasyon Uyumu',
+      pct: analytics.waterAdherencePct,
+      detail: `${(summary.avgWaterMl / 1000).toFixed(2)} / ${(targets.waterTargetMl / 1000).toFixed(1)} L`,
+      barClass: 'bg-sky-400',
+    },
+  ];
+
   return (
     <section className="space-y-5">
+      {/* Haftalık Rapor Üst Eylem Şeridi */}
+      <div className="bg-[#16191c] border border-white/10 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-[#e2e8f0]">
+            Haftalık Beslenme Raporu & Uyum Analizi
+          </h2>
+          <p className="text-xs text-[#94a3b8] mt-0.5 tabular-nums">
+            Haftalık genel uyum skoru:{' '}
+            <span className="text-[#00ff66] font-semibold">
+              {analytics.overallScore}/100
+            </span>{' '}
+            · Son 7 günlük kalori, makro ve su özeti
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => downloadWeeklyNutritionCsv(summary)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#121416] border border-white/12 text-xs font-semibold text-[#e2e8f0] hover:border-[#00ff66]/45 hover:text-[#00ff66] transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>CSV İndir</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              downloadWeeklyNutritionReportPdf({
+                memberName,
+                summary,
+                targets,
+                dietaryTags,
+                allergyNotes,
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#00ff66] text-[#121416] text-xs font-semibold hover:bg-[#10b981] transition-colors cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Haftalık PDF Rapor İndir</span>
+          </button>
+        </div>
+      </div>
+
       {/* 4'lü Haftalık Özet Metrikleri */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#16191c] border border-white/10 rounded-xl p-4">
@@ -90,6 +192,58 @@ export default function WeeklyNutritionSummarySection({
           <p className="text-xs text-[#94a3b8] mt-1">
             {t('nutrition.weeklyTargetBand')}
           </p>
+        </div>
+      </div>
+
+      {/* Makro Hedef Uyum Çubukları & Haftalık Değerlendirme */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-7 bg-[#16191c] border border-white/10 rounded-xl p-5 space-y-3.5">
+          <h3 className="text-sm font-semibold text-[#e2e8f0]">
+            Makro ve Hidrasyon Hedef Uyumu
+          </h3>
+          <div className="space-y-3">
+            {adherenceBars.map((item) => (
+              <div key={item.label} className="space-y-1">
+                <div className="flex items-center justify-between text-xs tabular-nums">
+                  <span className="text-[#cbd5e1] font-medium">{item.label}</span>
+                  <span className="text-[#94a3b8]">
+                    {item.detail}{' '}
+                    <strong className="text-[#e2e8f0]">%{item.pct}</strong>
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${item.barClass}`}
+                    style={{ width: `${Math.min(100, item.pct)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 bg-[#16191c] border border-white/10 rounded-xl p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-2.5">
+            <h3 className="text-sm font-semibold text-[#e2e8f0]">
+              Haftalık Öne Çıkan Bulgular
+            </h3>
+            <ul className="space-y-2 text-xs text-[#cbd5e1] leading-relaxed">
+              {analytics.insights.map((line, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#00ff66] shrink-0 mt-1.5" />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {analytics.bestDayLabel && (
+            <p className="text-[11px] text-[#94a3b8] pt-2 border-t border-white/[0.06] tabular-nums">
+              Hedefe en yakın gün:{' '}
+              <strong className="text-[#00ff66]">
+                {getLocalizedShortDayLabel(analytics.bestDayLabel, locale)}
+              </strong>
+            </p>
+          )}
         </div>
       </div>
 
@@ -257,3 +411,4 @@ export default function WeeklyNutritionSummarySection({
     </section>
   );
 }
+

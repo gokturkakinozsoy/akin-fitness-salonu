@@ -5,10 +5,13 @@ import { useTranslation } from 'react-i18next';
 import {
   BarChart3,
   Calendar,
+  CalendarClock,
   CreditCard,
   DatabaseBackup,
   Dumbbell,
+  HeartHandshake,
   History,
+  Package,
   QrCode,
   ShieldCheck,
   TrendingUp,
@@ -27,8 +30,11 @@ import MembershipAdminTab from './components/admin/MembershipAdminTab';
 import QrCheckInAdminTab from './components/admin/QrCheckInAdminTab';
 import GroupClassesAdminTab from './components/admin/GroupClassesAdminTab';
 import TrainerAdminTab from './components/admin/TrainerAdminTab';
+import StaffAndShiftsAdminTab from './components/admin/StaffAndShiftsAdminTab';
+import InventoryAdminTab from './components/admin/InventoryAdminTab';
 import BackupAndReportsTab from './components/admin/BackupAndReportsTab';
 import AdminAuditLogsTab from './components/admin/AdminAuditLogsTab';
+import ChurnAndFeedbackAdminTab from './components/admin/ChurnAndFeedbackAdminTab';
 
 export default function AdminPanelPage() {
   const { currentUser } = useAuth();
@@ -68,6 +74,8 @@ function AdminPanelContent({ user }: { user: User }) {
     adminMemberships,
     adminPayments,
     adminCheckIns,
+    adminCoupons,
+    adminReferrals,
     todayCheckInsCount,
     membershipsLoading,
     checkInsLoading,
@@ -119,6 +127,13 @@ function AdminPanelContent({ user }: { user: User }) {
     handleAssignTrainer,
     handleRemoveTrainerAssignment,
     handleSendInactivityReminder,
+    handleSavePromoCoupon,
+    handleTogglePromoCoupon,
+    handleDeletePromoCoupon,
+    handleSeedDefaultCoupons,
+    handleRecordFailedRenewal,
+    handleRecoverFailedAdminPayment,
+    handleSendRenewalReminder,
   } = useAdminPanelData(user, adminDisplayName);
 
   return (
@@ -297,6 +312,45 @@ function AdminPanelContent({ user }: { user: User }) {
 
           <button
             type="button"
+            onClick={() => setActiveTab('staff-shifts')}
+            className={`px-4 py-2 min-h-[40px] text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'staff-shifts'
+                ? 'bg-[#00ff66] text-[#121416] border-[#00ff66]'
+                : 'bg-[#1a1d20] text-[#94a3b8] border-white/[0.08] hover:text-[#e2e8f0]'
+            }`}
+          >
+            <CalendarClock className="w-3.5 h-3.5" />
+            <span>Personel & Vardiya</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('inventory')}
+            className={`px-4 py-2 min-h-[40px] text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'inventory'
+                ? 'bg-[#00ff66] text-[#121416] border-[#00ff66]'
+                : 'bg-[#1a1d20] text-[#94a3b8] border-white/[0.08] hover:text-[#e2e8f0]'
+            }`}
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span>Stok & Envanter</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('churn-nps')}
+            className={`px-4 py-2 min-h-[40px] text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'churn-nps'
+                ? 'bg-[#00ff66] text-[#121416] border-[#00ff66]'
+                : 'bg-[#1a1d20] text-[#94a3b8] border-white/[0.08] hover:text-[#e2e8f0]'
+            }`}
+          >
+            <HeartHandshake className="w-3.5 h-3.5" />
+            <span>Churn & NPS</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('ai-stats')}
             className={`px-4 py-2 min-h-[40px] text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'ai-stats'
@@ -407,6 +461,15 @@ function AdminPanelContent({ user }: { user: User }) {
             onCreateAidatDue={handleCreateAidatDue}
             onCollectAidatPayment={handleCollectAidatPayment}
             onSendDuesReminder={handleSendDuesReminder}
+            coupons={adminCoupons}
+            referrals={adminReferrals}
+            onSavePromoCoupon={handleSavePromoCoupon}
+            onTogglePromoCoupon={handleTogglePromoCoupon}
+            onDeletePromoCoupon={handleDeletePromoCoupon}
+            onSeedDefaultCoupons={handleSeedDefaultCoupons}
+            onRecordFailedRenewal={handleRecordFailedRenewal}
+            onRecoverFailedPayment={handleRecoverFailedAdminPayment}
+            onSendRenewalReminder={handleSendRenewalReminder}
           />
         ) : activeTab === 'qr-checkins' ? (
           <QrCheckInAdminTab
@@ -421,6 +484,7 @@ function AdminPanelContent({ user }: { user: User }) {
             onRecordCheckOut={handleAdminCheckOut}
             onDeleteCheckIn={handleDeleteCheckIn}
             onSendInactivityReminder={handleSendInactivityReminder}
+            onOpenChurnTab={() => setActiveTab('churn-nps')}
           />
         ) : activeTab === 'classes' ? (
           <GroupClassesAdminTab adminName={resolvedAdminName} />
@@ -433,6 +497,30 @@ function AdminPanelContent({ user }: { user: User }) {
             onUpdateUserRole={handleUpdateUserRole}
             onAssignTrainer={handleAssignTrainer}
             onRemoveAssignment={handleRemoveTrainerAssignment}
+          />
+        ) : activeTab === 'staff-shifts' ? (
+          <StaffAndShiftsAdminTab
+            user={user}
+            adminName={resolvedAdminName}
+            registeredUsers={registeredUsers}
+            todayDateStr={todayDateStr}
+          />
+        ) : activeTab === 'inventory' ? (
+          <InventoryAdminTab
+            user={user}
+            adminName={resolvedAdminName}
+            registeredUsers={registeredUsers}
+            todayDateStr={todayDateStr}
+          />
+        ) : activeTab === 'churn-nps' ? (
+          <ChurnAndFeedbackAdminTab
+            user={user}
+            adminName={resolvedAdminName}
+            memberships={adminMemberships}
+            checkIns={adminCheckIns}
+            payments={adminPayments}
+            coupons={adminCoupons}
+            todayDateStr={todayDateStr}
           />
         ) : activeTab === 'ai-stats' ? (
           <AiUsageStatsTab

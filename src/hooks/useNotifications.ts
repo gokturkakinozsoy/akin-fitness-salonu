@@ -147,12 +147,55 @@ export function useNotifications({
 
     const todayStr = getTurkeyDateStr();
     const weekStartStr = getMondayKey(todayStr);
-    const signature = `${currentUser.uid}_${todayStr}_${membership?.endDate || 'none'}_${effectiveStatus}_${checkIns[0]?.checkInDate || 'noch'}_${workoutLogs[0]?.performedDate || 'nolog'}_${weeklyTargetDays}`;
+    const signature = `${currentUser.uid}_${todayStr}_${membership?.endDate || 'none'}_${effectiveStatus}_${membership?.autoRenew ? 'ar1' : 'ar0'}_${membership?.billingStatus || 'ok'}_${membership?.lastPaymentFailureAt || 'nofail'}_${checkIns[0]?.checkInDate || 'noch'}_${workoutLogs[0]?.performedDate || 'nolog'}_${weeklyTargetDays}`;
     if (evaluatedKeyRef.current === signature) return;
     evaluatedKeyRef.current = signature;
 
     const memberDisplayName =
       currentUser.displayName || currentUser.email?.split('@')[0] || 'Üye';
+
+    // 0A. Başarısız otomatik yenileme kurtarma (dunning) bildirimi
+    if (membership && membership.billingStatus === 'odeme_basarisiz') {
+      const failStamp = membership.lastPaymentFailureAt || todayStr;
+      void createDeterministicNotificationIfMissing({
+        recipientUserId: currentUser.uid,
+        senderId: currentUser.uid,
+        senderName: 'Abonelik Tahsilat Sistemi',
+        type: 'payment_failed',
+        title: 'Otomatik Yenileme Tahsilatı Başarısız Oldu',
+        message: `${membership.packageName} aboneliğinizde kart tahsilatı tamamlanamadı.${
+          membership.renewalGraceUntil
+            ? ` ${formatTurkishDate(membership.renewalGraceUntil)} tarihine kadar ödemenizi kurtararak salon girişinizi kesintisiz sürdürebilirsiniz.`
+            : ' Üyelik sayfanızdan ödemenizi yeniden deneyebilirsiniz.'
+        }`,
+        actionView: 'membership',
+        relatedId: membership.packageId,
+        deterministicId: `payment_failed_${failStamp}`,
+      });
+    }
+
+    // 0B. Otomatik yenileme öncesi hatırlatma (son 5 gün)
+    if (membership && membership.autoRenew && effectiveStatus === 'aktif') {
+      const daysUntilRenew = daysBetweenDates(todayStr, membership.endDate);
+      if (daysUntilRenew >= 0 && daysUntilRenew <= 5) {
+        void createDeterministicNotificationIfMissing({
+          recipientUserId: currentUser.uid,
+          senderId: currentUser.uid,
+          senderName: 'Abonelik Takibi',
+          type: 'renewal_reminder',
+          title:
+            daysUntilRenew === 0
+              ? 'Otomatik Yenileme Bugün Gerçekleşecek'
+              : `Otomatik Yenilemenize ${daysUntilRenew} Gün Kaldı`,
+          message: `${membership.packageName} aboneliğiniz ${formatTurkishDate(
+            membership.endDate
+          )} tarihinde otomatik olarak yenilenecektir. Plan veya yenileme tercihinizi Üyeliğim sayfasından yönetebilirsiniz.`,
+          actionView: 'membership',
+          relatedId: membership.packageId,
+          deterministicId: `renewal_reminder_${membership.endDate}`,
+        });
+      }
+    }
 
     // 1. Üyelik bitiş tarihi bildirimi (son 7 gün veya süresi dolmuş)
     if (expiryReminder && membership) {

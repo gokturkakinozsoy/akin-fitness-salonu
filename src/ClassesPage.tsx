@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Clock,
   Dumbbell,
+  ExternalLink,
+  ListOrdered,
   MapPin,
   Sparkles,
   Users,
@@ -21,6 +23,7 @@ import { useGymClassesAndOccupancy } from './hooks/useGymClassesAndOccupancy';
 import OccupancyGaugeCard from './components/gym/OccupancyGaugeCard';
 import { formatTurkishDate } from './utils/membershipHelpers';
 import {
+  buildGoogleCalendarUrlForClass,
   buildGroupClassIcs,
   buildGroupClassesScheduleIcs,
   downloadIcsFile,
@@ -63,10 +66,16 @@ export default function ClassesPage() {
     classesLoading,
     myBookings,
     bookingByClassId,
+    myWaitlistEntries,
+    waitlistByClassId,
+    waitlistPositionMap,
     busyClassId,
     actionError,
     handleEnroll,
     handleCancelBooking,
+    handleJoinWaitlist,
+    handleLeaveWaitlist,
+    handleClaimWaitlistSpot,
   } = useGymClassesAndOccupancy(currentUser);
 
   const [selectedCategory, setSelectedCategory] = useState<'Tümü' | GroupClassCategory>('Tümü');
@@ -139,9 +148,47 @@ export default function ClassesPage() {
 
   const onCancelClick = async (cls: GroupClassDoc) => {
     setStatusMessage('');
-    const ok = await handleCancelBooking(cls);
+    const result = await handleCancelBooking(cls);
+    if (result.ok) {
+      setStatusMessage(
+        result.notifiedWaiterName
+          ? `${t('classes.canceledSuccess', { title: cls.title })} Yedek listesindeki sıradaki üyeye kontenjan bildirimi gönderildi.`
+          : t('classes.canceledSuccess', { title: cls.title })
+      );
+    }
+  };
+
+  const onJoinWaitlistClick = async (cls: GroupClassDoc) => {
+    setStatusMessage('');
+    if (!currentUser) {
+      navigate('/giris');
+      return;
+    }
+    const ok = await handleJoinWaitlist(cls);
     if (ok) {
-      setStatusMessage(t('classes.canceledSuccess', { title: cls.title }));
+      setStatusMessage(
+        `"${cls.title}" yedek listesine eklendiniz. Kontenjan açıldığında anlık bildirim alacaksınız.`
+      );
+      notifyToast.success('Yedek listesine katıldınız!');
+    }
+  };
+
+  const onLeaveWaitlistClick = async (cls: GroupClassDoc) => {
+    setStatusMessage('');
+    const ok = await handleLeaveWaitlist(cls);
+    if (ok) {
+      setStatusMessage(`"${cls.title}" yedek listesinden çıkıldı.`);
+    }
+  };
+
+  const onClaimWaitlistClick = async (cls: GroupClassDoc) => {
+    setStatusMessage('');
+    const ok = await handleClaimWaitlistSpot(cls);
+    if (ok) {
+      setStatusMessage(
+        `"${cls.title}" dersinde açılan kontenjana kesin kaydınız tamamlandı!`
+      );
+      notifyToast.success('Açılan kontenjana kaydınız tamamlandı!');
     }
   };
 
@@ -215,7 +262,11 @@ export default function ClassesPage() {
         </div>
 
         {/* Canlı Doluluk Göstergesi */}
-        <OccupancyGaugeCard occupancy={occupancy} variant="full" />
+        <OccupancyGaugeCard
+          occupancy={occupancy}
+          upcomingClasses={classes}
+          variant="full"
+        />
 
         {/* Bildirim / Hata Bannerları */}
         {actionError && (
@@ -294,6 +345,95 @@ export default function ClassesPage() {
           </div>
         )}
 
+        {/* Üyenin Yedek Listesi Sıraları */}
+        {currentUser && myWaitlistEntries.length > 0 && (
+          <div
+            data-testid="my-waitlist-section"
+            className="bg-[#1a1d20] border border-amber-400/30 rounded-xl p-5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-bold text-[#e2e8f0] flex items-center gap-2">
+                <ListOrdered className="w-4 h-4 text-amber-300" />
+                <span>Yedek Listesi Sıralarım ({myWaitlistEntries.length})</span>
+              </h2>
+              <span className="text-xs text-[#94a3b8]">
+                Kontenjan açıldığında push ve uygulama içi bildirim ile haber verilir
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {myWaitlistEntries.map((wl) => {
+                const matchedClass = classes.find((c) => c.id === wl.classId);
+                const position = waitlistPositionMap[wl.classId];
+                const canClaimNow =
+                  Boolean(matchedClass) &&
+                  (matchedClass!.enrolledCount < matchedClass!.capacity ||
+                    wl.status === 'kontenjan_açıldı');
+                const isBusy = busyClassId === wl.classId;
+
+                return (
+                  <div
+                    key={wl.classId}
+                    className={`bg-[#121416] border rounded-xl p-3.5 space-y-2.5 ${
+                      wl.status === 'kontenjan_açıldı'
+                        ? 'border-[#00ff66]/50'
+                        : 'border-white/[0.08]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#e2e8f0] truncate">
+                          {wl.classTitle}
+                        </p>
+                        <p className="text-xs text-[#94a3b8] tabular-nums mt-0.5">
+                          {position ? `Sıra #${position}` : 'Yedek Sırada'}
+                          {matchedClass
+                            ? ` · ${matchedClass.dayOfWeek} ${matchedClass.startTime}`
+                            : ''}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold shrink-0 ${
+                          wl.status === 'kontenjan_açıldı'
+                            ? 'text-[#00ff66]'
+                            : 'text-amber-300'
+                        }`}
+                      >
+                        {wl.status === 'kontenjan_açıldı'
+                          ? 'Kontenjan Açıldı'
+                          : 'Bekliyor'}
+                      </span>
+                    </div>
+
+                    {matchedClass && (
+                      <div className="flex items-center gap-2">
+                        {canClaimNow && matchedClass.enrolledCount < matchedClass.capacity && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void onClaimWaitlistClick(matchedClass)}
+                            className="flex-1 min-h-[34px] px-3 py-1.5 rounded-lg bg-[#00ff66] text-[#121416] text-xs font-bold hover:bg-[#00e65c] transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            Hemen Kayıt Ol
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void onLeaveWaitlistClick(matchedClass)}
+                          className="min-h-[34px] px-3 py-1.5 rounded-lg bg-[#1a1d20] border border-white/[0.1] text-xs font-medium text-[#94a3b8] hover:text-red-300 hover:border-red-500/35 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Sıradan Çık
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Kategori ve Gün Filtreleri */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -359,15 +499,20 @@ export default function ClassesPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {filteredClasses.map((cls) => {
               const booking = bookingByClassId.get(cls.id);
+              const waitlistEntry = waitlistByClassId.get(cls.id);
+              const waitlistPos = waitlistPositionMap[cls.id];
               const isEnrolled = Boolean(booking);
               const isAttended = booking?.status === 'katıldı';
+              const isOnWaitlist = Boolean(waitlistEntry);
               const remaining = Math.max(0, cls.capacity - cls.enrolledCount);
               const isFull = remaining === 0;
+              const waitlistCount = Math.max(0, cls.waitlistCount ?? 0);
               const fillPct = Math.min(
                 100,
                 Math.round((cls.enrolledCount / Math.max(1, cls.capacity)) * 100)
               );
               const isBusy = busyClassId === cls.id;
+              const googleClassUrl = buildGoogleCalendarUrlForClass(cls);
 
               return (
                 <article
@@ -375,6 +520,10 @@ export default function ClassesPage() {
                   className={`bg-[#1a1d20] border rounded-xl p-5 flex flex-col justify-between gap-4 transition-colors ${
                     isEnrolled
                       ? 'border-[#00ff66]/45'
+                      : isOnWaitlist && waitlistEntry?.status === 'kontenjan_açıldı'
+                      ? 'border-[#00ff66]/60'
+                      : isOnWaitlist
+                      ? 'border-amber-400/40'
                       : 'border-white/[0.08] hover:border-white/20'
                   }`}
                 >
@@ -429,9 +578,9 @@ export default function ClassesPage() {
                       </div>
                     </div>
 
-                    {/* Kontenjan Çubuğu */}
+                    {/* Kontenjan ve Yedek Listesi Çubuğu */}
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center justify-between text-xs gap-2">
                         <span className="text-[#94a3b8] inline-flex items-center gap-1">
                           <Users className="w-3.5 h-3.5" />
                           {t('classes.capacity')}
@@ -449,6 +598,11 @@ export default function ClassesPage() {
                             enrolled: cls.enrolledCount,
                             capacity: cls.capacity,
                           })}
+                          {waitlistCount > 0 && (
+                            <span className="text-amber-300 font-medium">
+                              {' '}· {waitlistCount} yedek
+                            </span>
+                          )}
                         </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-[#121416] overflow-hidden">
@@ -460,6 +614,15 @@ export default function ClassesPage() {
                           }}
                         />
                       </div>
+                      {isOnWaitlist && (
+                        <p className="text-[11px] font-medium tabular-nums pt-0.5 text-amber-300">
+                          {waitlistEntry?.status === 'kontenjan_açıldı' && !isFull
+                            ? 'Kontenjan açıldı! Hemen kaydınızı onaylayın.'
+                            : waitlistPos
+                            ? `Yedek listede #${waitlistPos}. sıradasınız`
+                            : 'Yedek listede sıradasınız'}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -481,6 +644,50 @@ export default function ClassesPage() {
                           <XCircle className="w-4 h-4" />
                           <span>
                             {isBusy ? t('classes.canceling') : t('classes.cancelBooking')}
+                          </span>
+                        </button>
+                      ) : isOnWaitlist && !isFull ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void onClaimWaitlistClick(cls)}
+                          className="w-full min-h-[40px] px-4 py-2 rounded-lg bg-[#00ff66] text-[#121416] text-xs font-bold hover:bg-[#00e65c] transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <BellRing className="w-4 h-4" />
+                          <span>
+                            {isBusy ? t('classes.bookingBusy') : 'Açılan Kontenjana Kayıt Ol'}
+                          </span>
+                        </button>
+                      ) : isOnWaitlist ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void onLeaveWaitlistClick(cls)}
+                          className="w-full min-h-[40px] px-4 py-2 rounded-lg bg-amber-500/15 border border-amber-400/35 text-amber-200 text-xs font-semibold hover:bg-amber-500/25 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <ListOrdered className="w-4 h-4" />
+                          <span>
+                            {isBusy
+                              ? 'İşleniyor...'
+                              : waitlistPos
+                              ? `Yedekte #${waitlistPos} · Sıradan Çık`
+                              : 'Yedek Listesinden Çık'}
+                          </span>
+                        </button>
+                      ) : isFull && !isPreviewMode ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void onJoinWaitlistClick(cls)}
+                          className="w-full min-h-[40px] px-4 py-2 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-bold hover:bg-amber-500/25 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <ListOrdered className="w-4 h-4" />
+                          <span>
+                            {!currentUser
+                              ? 'Yedek İçin Giriş Yap'
+                              : isBusy
+                              ? 'Sıraya Alınıyor...'
+                              : 'Yedek Listesine Katıl'}
                           </span>
                         </button>
                       ) : (
@@ -521,6 +728,19 @@ export default function ClassesPage() {
                       <CalendarPlus className="w-4 h-4" />
                       <span className="hidden xl:inline">.ics</span>
                     </button>
+
+                    {isEnrolled && googleClassUrl && (
+                      <a
+                        href={googleClassUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Google Takvim'e Ekle"
+                        aria-label={`${cls.title} — Google Takvim`}
+                        className="min-w-[40px] min-h-[40px] px-2.5 rounded-lg bg-[#121416] border border-white/[0.1] text-[#cbd5e1] hover:border-[#00ff66]/50 hover:text-[#00ff66] transition-colors inline-flex items-center justify-center shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                   </div>
                 </article>
               );

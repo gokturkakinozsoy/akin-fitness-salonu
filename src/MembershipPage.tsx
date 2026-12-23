@@ -5,10 +5,14 @@ import { ArrowLeft, ShieldCheck } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
 import { useGymStatus } from './contexts/GymStatusContext';
 import type {
+  InstallmentCount,
   MembershipPackageDoc,
   MembershipPaymentDoc,
   OnlinePaymentProvider,
   PaymentMethod,
+  PricingTier,
+  PromoCouponDoc,
+  ReferralCodeDoc,
 } from './types/fitness';
 import {
   DEFAULT_MEMBERSHIP_PACKAGES,
@@ -16,6 +20,11 @@ import {
   formatTurkishDate,
   getTurkeyDateStr,
 } from './utils/membershipHelpers';
+import {
+  calculateMembershipPricing,
+  DEFAULT_REFERRAL_REWARD_DAYS,
+  normalizePromoCode,
+} from '../shared/pricing/membershipPricing';
 import { exportRowsToCsv } from './utils/csvExport';
 import {
   fetchPaymentGatewayCapabilities,
@@ -23,8 +32,20 @@ import {
   type PaymentGatewayCapabilities,
   verifyOnlinePosPayment,
 } from './services/paymentPosService';
+import {
+  incrementPromoCouponUsage,
+  lookupAndValidatePromoCoupon,
+} from './services/couponService';
+import {
+  claimReferralRewardOnPurchase,
+  getPendingReferralCode,
+  lookupReferralCode,
+  savePendingReferralCode,
+} from './services/referralService';
 import MemberQrPassCard from './components/membership/MemberQrPassCard';
 import MembershipReminderBanner from './components/membership/MembershipReminderBanner';
+import PaymentRecoveryBanner from './components/membership/PaymentRecoveryBanner';
+import ReferralProgramCard from './components/membership/ReferralProgramCard';
 import CurrentMembershipStatusCard from './components/membership/CurrentMembershipStatusCard';
 import MembershipPackagesGridCard from './components/membership/MembershipPackagesGridCard';
 import MemberPaymentsAndCheckInsRow from './components/membership/MemberPaymentsAndCheckInsRow';
@@ -47,6 +68,7 @@ export default function MembershipPage() {
     expiryReminder,
     payments,
     paymentsLoading,
+    failedPayment,
     checkIns,
     checkInsLoading,
     attendanceStats,
@@ -54,8 +76,16 @@ export default function MembershipPage() {
     duesSummary,
     qrValue,
     busyAction,
+    myReferralCode,
+    invitedFriends,
+    incomingReferral,
+    referralLoading,
+    refreshReferrals,
+    handleGenerateReferralCode,
     handlePurchaseOrRenew,
     handleToggleFreeze,
+    handleToggleAutoRenew,
+    handleRecoverFailedPayment,
     handleSelfCheckIn,
     handleSelfCheckOut,
     handlePayPendingAidat,
@@ -71,7 +101,24 @@ export default function MembershipPage() {
   const [receiptModalPayment, setReceiptModalPayment] =
     useState<MembershipPaymentDoc | null>(null);
   const [actionError, setActionError] = useState('');
+
+  // Growth & Billing checkout preferences
+  const [pricingTier, setPricingTier] = useState<PricingTier>('standart');
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<PromoCouponDoc | null>(null);
+  const [appliedReferral, setAppliedReferral] = useState<ReferralCodeDoc | null>(
+    null
+  );
+  const [promoFeedback, setPromoFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [autoRenew, setAutoRenew] = useState(false);
+  const [installmentCount, setInstallmentCount] = useState<InstallmentCount>(1);
+
   const verifiedCallbackRef = useRef<string | null>(null);
+  const autoAppliedRefCodeRef = useRef<string>('');
 
   const todayStr = useMemo(() => getTurkeyDateStr(), []);
   const memberName =
@@ -99,12 +146,113 @@ export default function MembershipPage() {
     };
   }, []);
 
+  // URL ?ref=CODE veya bekleyen davet kodunu otomatik yakala ve uygula
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const refParam = normalizePromoCode(params.get('ref') || '');
+    if (refParam) {
+      savePendingReferralCode(refParam);
+    }
+
+    const candidateCode =
+      refParam ||
+      (incomingReferral?.status === 'kayıt_oldu'
+        ? incomingReferral.referralCode
+        : '') ||
+      getPendingReferralCode();
+
+    if (
+      !candidateCode ||
+      !currentUser ||
+      autoAppliedRefCodeRef.current === candidateCode ||
+      appliedReferral?.code === candidateCode
+    ) {
+      return;
+    }
+
+    autoAppliedRefCodeRef.current = candidateCode;
+    void lookupReferralCode(candidateCode, currentUser.uid).then((res) => {
+      if (res.ok) {
+        setPromoCodeInput(res.referral.code);
+        setAppliedReferral(res.referral);
+        setAppliedCoupon(null);
+        setPromoFeedback({
+          type: 'success',
+          message: `${res.referral.ownerName} davet kodu aktif: %${res.referral.friendDiscountPct} indirim + ${res.referral.rewardDays} gün hediye!`,
+        });
+      }
+    });
+  }, [location.search, currentUser, incomingReferral, appliedReferral?.code]);
+
+  const handleApplyPromoCode = async (overrideCode?: string) => {
+    const raw = normalizePromoCode(overrideCode ?? promoCodeInput);
+    if (!raw) return;
+    setPromoBusy(true);
+    setPromoFeedback(null);
+    try {
+      // 1. Önce kupon / kampanya / hediye çeki olarak kontrol et
+      const couponRes = await lookupAndValidatePromoCoupon({
+        rawCode: raw,
+        packageId: packages[0]?.packageId || 'monthly',
+        basePriceTry: monthlyBasePrice,
+        isFirstMembership: !membership,
+      });
+
+      if (couponRes.ok) {
+        setAppliedCoupon(couponRes.coupon);
+        setAppliedReferral(null);
+        setPromoCodeInput(couponRes.coupon.code);
+        if (couponRes.coupon.kind === 'ogrenci') {
+          setPricingTier('ogrenci');
+        } else if (couponRes.coupon.kind === 'kurumsal') {
+          setPricingTier('kurumsal');
+        }
+        setPromoFeedback({
+          type: 'success',
+          message: `${couponRes.coupon.code} uygulandı: ${couponRes.coupon.title}`,
+        });
+        return;
+      }
+
+      // 2. Kupon değilse arkadaş davet kodu olarak kontrol et
+      const refRes = await lookupReferralCode(raw, currentUser?.uid);
+      if (refRes.ok) {
+        setAppliedReferral(refRes.referral);
+        setAppliedCoupon(null);
+        setPromoCodeInput(refRes.referral.code);
+        setPromoFeedback({
+          type: 'success',
+          message: `${refRes.referral.ownerName} davet kodu uygulandı: %${refRes.referral.friendDiscountPct} indirim + ${refRes.referral.rewardDays} gün hediye.`,
+        });
+        return;
+      }
+
+      setAppliedCoupon(null);
+      setAppliedReferral(null);
+      setPromoFeedback({
+        type: 'error',
+        message: couponRes.error || refRes.error,
+      });
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
+  const handleClearPromoCode = () => {
+    setPromoCodeInput('');
+    setAppliedCoupon(null);
+    setAppliedReferral(null);
+    setPromoFeedback(null);
+  };
+
   const callbackContextRef = useRef({
     membership,
     payments,
     packages,
     handlePurchaseOrRenew,
     handlePayPendingAidat,
+    handleRecoverFailedPayment,
+    refreshReferrals,
     showToast,
     navigate,
   });
@@ -114,6 +262,8 @@ export default function MembershipPage() {
     packages,
     handlePurchaseOrRenew,
     handlePayPendingAidat,
+    handleRecoverFailedPayment,
+    refreshReferrals,
     showToast,
     navigate,
   };
@@ -126,7 +276,7 @@ export default function MembershipPage() {
     };
   }, []);
 
-  // Sanal POS (Stripe / iyzico) geri dönüş doğrulaması ve makbuz oluşturma
+  // Sanal POS (Stripe / iyzico) geri dönüş doğrulaması ve makbuz / e-Arşiv oluşturma
   useEffect(() => {
     const searchParams = new URLSearchParams(location.search);
     const posStatus = searchParams.get('posStatus');
@@ -173,6 +323,9 @@ export default function MembershipPage() {
           receiptNumber: verified.receiptNumber,
           cardLast4: verified.cardLast4,
           cardBrand: verified.cardBrand,
+          providerSubscriptionId: verified.providerSubscriptionId,
+          eArchiveInvoiceNo: verified.eArchiveInvoiceNo,
+          eArchiveEttn: verified.eArchiveEttn,
         };
 
         const {
@@ -180,7 +333,9 @@ export default function MembershipPage() {
           membership: currentMembership,
           packages: currentPackages,
           handlePayPendingAidat: payAidatFn,
+          handleRecoverFailedPayment: recoverFn,
           handlePurchaseOrRenew: purchaseFn,
+          refreshReferrals: refreshRefFn,
           showToast: toastFn,
           navigate: navFn,
         } = callbackContextRef.current;
@@ -199,6 +354,7 @@ export default function MembershipPage() {
             DEFAULT_MEMBERSHIP_PACKAGES.find((p) => p.packageId === verified.packageId) ||
             DEFAULT_MEMBERSHIP_PACKAGES[0];
           const matched = currentPayments.find((p) => p.id === verified.pendingPaymentId);
+          const isFailedRecovery = matched?.status === 'başarısız';
           const optimisticReceiptDoc: MembershipPaymentDoc = {
             ...(matched || {
               id: verified.pendingPaymentId,
@@ -223,11 +379,9 @@ export default function MembershipPage() {
 
           try {
             const aidatRes = await syncWithTimeout(
-              payAidatFn(
-                verified.pendingPaymentId,
-                'Kredi / Banka Kartı',
-                posMeta
-              )
+              isFailedRecovery
+                ? recoverFn(verified.pendingPaymentId, 'Kredi / Banka Kartı', posMeta)
+                : payAidatFn(verified.pendingPaymentId, 'Kredi / Banka Kartı', posMeta)
             );
             if (isMountedRef.current) {
               if (aidatRes === 'sync_timeout') {
@@ -240,7 +394,11 @@ export default function MembershipPage() {
                   paidDate: aidatRes.paidDate,
                 });
               }
-              toastFn(t('membership.aidatSuccessToast'));
+              toastFn(
+                isFailedRecovery
+                  ? 'Başarısız ödeme kurtarıldı ve aboneliğiniz yeniden aktifleştirildi.'
+                  : t('membership.aidatSuccessToast')
+              );
             }
           } catch {
             if (isMountedRef.current) {
@@ -253,6 +411,22 @@ export default function MembershipPage() {
             currentPackages.find((p) => p.packageId === verified.packageId) ||
             DEFAULT_MEMBERSHIP_PACKAGES.find((p) => p.packageId === verified.packageId) ||
             DEFAULT_MEMBERSHIP_PACKAGES[0];
+          const bonusDays = verified.referralCodeUsed
+            ? DEFAULT_REFERRAL_REWARD_DAYS
+            : 0;
+          const pricingOptions = {
+            netAmountTry: verified.paidAmountTry || targetPkg.priceTry,
+            originalAmountTry: verified.originalAmountTry || targetPkg.priceTry,
+            discountAmountTry: verified.discountAmountTry || 0,
+            couponCode: verified.couponCode,
+            pricingTier: verified.pricingTier || 'standart',
+            referralCodeUsed: verified.referralCodeUsed,
+            autoRenew: Boolean(verified.autoRenew),
+            subscriptionProvider: verified.provider,
+            installmentCount: verified.installmentCount || 1,
+            monthlyInstallmentTry: verified.monthlyInstallmentTry,
+            bonusDays,
+          };
           const optimisticReceiptDoc: MembershipPaymentDoc = {
             id: verified.providerTransactionId,
             userId: currentUser.uid,
@@ -260,7 +434,15 @@ export default function MembershipPage() {
             packageId: targetPkg.packageId,
             packageName: targetPkg.name,
             durationMonths: targetPkg.durationMonths,
-            amountTry: verified.paidAmountTry || targetPkg.priceTry,
+            amountTry: pricingOptions.netAmountTry,
+            originalAmountTry: pricingOptions.originalAmountTry,
+            discountAmountTry: pricingOptions.discountAmountTry,
+            couponCode: pricingOptions.couponCode,
+            pricingTier: pricingOptions.pricingTier,
+            referralCodeUsed: pricingOptions.referralCodeUsed,
+            installmentCount: pricingOptions.installmentCount,
+            monthlyInstallmentTry: pricingOptions.monthlyInstallmentTry,
+            autoRenew: pricingOptions.autoRenew,
             paymentMethod: 'Kredi / Banka Kartı',
             transactionType: currentMembership ? 'Üyelik Yenileme' : 'Yeni Üyelik',
             periodStart: todayStr,
@@ -272,16 +454,30 @@ export default function MembershipPage() {
 
           try {
             const result = await syncWithTimeout(
-              purchaseFn(targetPkg, 'Kredi / Banka Kartı', posMeta)
+              purchaseFn(targetPkg, 'Kredi / Banka Kartı', posMeta, pricingOptions)
             );
+            if (verified.couponCode) {
+              void incrementPromoCouponUsage(verified.couponCode);
+            }
+            if (verified.referralCodeUsed) {
+              void claimReferralRewardOnPurchase({
+                inviteeUid: currentUser.uid,
+                inviteeName: memberName,
+                referralCodeUsed: verified.referralCodeUsed,
+              }).then(() => refreshRefFn());
+            }
+
             if (isMountedRef.current) {
               if (result === 'sync_timeout') {
                 setReceiptModalPayment(optimisticReceiptDoc);
                 toastFn(
                   t('membership.purchaseSuccessToast', {
-                    type: t(`admin.memberships.txTypes.${optimisticReceiptDoc.transactionType}`, {
-                      defaultValue: optimisticReceiptDoc.transactionType,
-                    }),
+                    type: t(
+                      `admin.memberships.txTypes.${optimisticReceiptDoc.transactionType}`,
+                      {
+                        defaultValue: optimisticReceiptDoc.transactionType,
+                      }
+                    ),
                     date: formatTurkishDate(todayStr, locale),
                   })
                 );
@@ -337,15 +533,95 @@ export default function MembershipPage() {
       return;
     }
 
-    if (selectedPaymentMethod === 'Kredi / Banka Kartı') {
+    const effectiveReferralCode =
+      appliedReferral?.code ||
+      (incomingReferral?.status === 'kayıt_oldu'
+        ? incomingReferral.referralCode
+        : undefined);
+    const effectiveReferralPct =
+      appliedReferral?.friendDiscountPct ||
+      (incomingReferral?.status === 'kayıt_oldu'
+        ? incomingReferral.friendDiscountPct
+        : undefined);
+    const bonusDays = effectiveReferralCode
+      ? appliedReferral?.rewardDays ||
+        incomingReferral?.referrerRewardDays ||
+        DEFAULT_REFERRAL_REWARD_DAYS
+      : 0;
+
+    const pricing = calculateMembershipPricing({
+      basePriceTry: pkg.priceTry,
+      packageId: pkg.packageId,
+      pricingTier,
+      coupon: appliedCoupon,
+      referralDiscountPct: effectiveReferralPct,
+      referralCode: effectiveReferralCode,
+      installmentCount:
+        selectedPaymentMethod === 'Kredi / Banka Kartı' ? installmentCount : 1,
+      isFirstMembership: !membership,
+    });
+
+    const pricingOptions = {
+      netAmountTry: pricing.netAmountTry,
+      originalAmountTry: pricing.originalAmountTry,
+      discountAmountTry: pricing.totalDiscountTry,
+      couponCode: pricing.appliedCouponCode,
+      pricingTier: pricing.pricingTier,
+      referralCodeUsed: pricing.appliedReferralCode,
+      autoRenew,
+      subscriptionProvider:
+        selectedPaymentMethod === 'Kredi / Banka Kartı'
+          ? selectedPosProvider
+          : undefined,
+      installmentCount: pricing.installmentCount,
+      monthlyInstallmentTry: pricing.monthlyInstallmentTry,
+      bonusDays,
+    };
+
+    if (
+      selectedPaymentMethod === 'Kredi / Banka Kartı' &&
+      pricing.netAmountTry > 0
+    ) {
       setPosBusy(true);
       try {
         const checkout = await initiateOnlinePosCheckout({
           provider: selectedPosProvider,
           purpose: 'membership',
           packageId: pkg.packageId,
+          couponCode: pricing.appliedCouponCode,
+          pricingTier: pricing.pricingTier,
+          referralCode: pricing.appliedReferralCode,
+          autoRenew,
+          installmentCount: pricing.installmentCount,
+          isFirstMembership: !membership,
         });
-        window.location.assign(checkout.checkoutUrl);
+        if (checkout.mode === 'free_redemption') {
+          const result = await handlePurchaseOrRenew(
+            pkg,
+            selectedPaymentMethod,
+            {
+              paymentProvider: 'manual',
+              providerTransactionId: checkout.providerTransactionId,
+            },
+            { ...pricingOptions, netAmountTry: 0 }
+          );
+          if (pricing.appliedCouponCode) {
+            void incrementPromoCouponUsage(pricing.appliedCouponCode);
+          }
+          if (pricing.appliedReferralCode) {
+            void claimReferralRewardOnPurchase({
+              inviteeUid: currentUser.uid,
+              inviteeName: memberName,
+              referralCodeUsed: pricing.appliedReferralCode,
+            }).then(() => refreshReferrals());
+          }
+          setReceiptModalPayment(result.payment);
+          showToast('Hediye çekinizle üyeliğiniz ücretsiz başlatıldı!');
+          return;
+        }
+        if (checkout.checkoutUrl) {
+          window.location.assign(checkout.checkoutUrl);
+        }
       } catch (err) {
         setActionError(
           err instanceof Error ? err.message : t('membership.purchaseError')
@@ -357,9 +633,25 @@ export default function MembershipPage() {
     }
 
     try {
-      const result = await handlePurchaseOrRenew(pkg, selectedPaymentMethod, {
-        paymentProvider: 'manual',
-      });
+      const result = await handlePurchaseOrRenew(
+        pkg,
+        selectedPaymentMethod,
+        { paymentProvider: 'manual' },
+        pricingOptions
+      );
+      if (pricing.appliedCouponCode) {
+        void incrementPromoCouponUsage(pricing.appliedCouponCode);
+      }
+      if (pricing.appliedReferralCode) {
+        const rewardRes = await claimReferralRewardOnPurchase({
+          inviteeUid: currentUser.uid,
+          inviteeName: memberName,
+          referralCodeUsed: pricing.appliedReferralCode,
+        });
+        if (rewardRes.rewarded) {
+          void refreshReferrals();
+        }
+      }
       setReceiptModalPayment(result.payment);
       showToast(
         t('membership.purchaseSuccessToast', {
@@ -395,6 +687,69 @@ export default function MembershipPage() {
       showToast(t('membership.unfrozenToast'));
     } catch {
       setActionError(t('membership.unfreezeError'));
+    }
+  };
+
+  const handleAutoRenewClick = async (nextAutoRenew: boolean) => {
+    setActionError('');
+    try {
+      await handleToggleAutoRenew(nextAutoRenew, selectedPosProvider);
+      showToast(
+        nextAutoRenew
+          ? 'Otomatik yenileme aboneliği aktifleştirildi.'
+          : 'Otomatik yenileme kapatıldı.'
+      );
+    } catch {
+      setActionError('Otomatik yenileme ayarı güncellenemedi.');
+    }
+  };
+
+  const handleRetryFailedOnline = async (
+    payment: MembershipPaymentDoc,
+    provider: OnlinePaymentProvider
+  ) => {
+    setActionError('');
+    setPosBusy(true);
+    try {
+      const checkout = await initiateOnlinePosCheckout({
+        provider,
+        purpose: 'aidat',
+        packageId: payment.packageId,
+        pendingPaymentId: payment.id,
+      });
+      if (checkout.checkoutUrl) {
+        window.location.assign(checkout.checkoutUrl);
+      }
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Sanal POS kurtarma oturumu başlatılamadı.'
+      );
+    } finally {
+      setPosBusy(false);
+    }
+  };
+
+  const handleRecoverFailedManual = async (payment: MembershipPaymentDoc) => {
+    setActionError('');
+    try {
+      const fallbackMethod: PaymentMethod =
+        selectedPaymentMethod === 'Kredi / Banka Kartı'
+          ? 'Havale / EFT'
+          : selectedPaymentMethod;
+      const res = await handleRecoverFailedPayment(payment.id, fallbackMethod, {
+        paymentProvider: 'manual',
+      });
+      setReceiptModalPayment({
+        ...payment,
+        status: 'ödendi',
+        paymentMethod: fallbackMethod,
+        paidDate: res.paidDate,
+        receiptNumber: res.receiptNumber,
+        paymentProvider: 'manual',
+      });
+      showToast('Başarısız ödeme kurtarıldı, üyeliğiniz aktif.');
+    } catch {
+      setActionError('Ödeme kurtarma işlemi tamamlanamadı.');
     }
   };
 
@@ -448,7 +803,9 @@ export default function MembershipPage() {
           packageId: targetPay.packageId,
           pendingPaymentId: targetPay.id,
         });
-        window.location.assign(checkout.checkoutUrl);
+        if (checkout.checkoutUrl) {
+          window.location.assign(checkout.checkoutUrl);
+        }
       } catch (err) {
         setActionError(
           err instanceof Error ? err.message : t('membership.aidatError')
@@ -471,6 +828,8 @@ export default function MembershipPage() {
           paidDate: aidatRes.paidDate,
           paymentProvider: 'manual',
           receiptNumber: aidatRes.receiptNumber,
+          eArchiveInvoiceNo: aidatRes.eArchiveInvoiceNo,
+          eArchiveEttn: aidatRes.eArchiveEttn,
         });
       }
       showToast(t('membership.aidatSuccessToast'));
@@ -560,6 +919,17 @@ export default function MembershipPage() {
             </div>
           )}
 
+          {currentUser && (
+            <PaymentRecoveryBanner
+              membership={membership}
+              failedPayment={failedPayment}
+              activeProviders={posCapabilities?.activeProviders || []}
+              busy={isAnyBusy}
+              onRetryOnline={(pay, prov) => void handleRetryFailedOnline(pay, prov)}
+              onRecoverManual={(pay) => void handleRecoverFailedManual(pay)}
+            />
+          )}
+
           <OccupancyGaugeCard
             occupancy={occupancy}
             variant="compact"
@@ -577,6 +947,7 @@ export default function MembershipPage() {
                 onScrollToPackages={scrollToPackages}
                 onFreezeSubmit={handleFreezeSubmit}
                 onUnfreeze={handleUnfreeze}
+                onToggleAutoRenew={handleAutoRenewClick}
               />
 
               <div className="lg:col-span-7">
@@ -609,9 +980,38 @@ export default function MembershipPage() {
             selectedPosProvider={selectedPosProvider}
             setSelectedPosProvider={setSelectedPosProvider}
             posCapabilities={posCapabilities}
+            pricingTier={pricingTier}
+            setPricingTier={setPricingTier}
+            promoCodeInput={promoCodeInput}
+            setPromoCodeInput={setPromoCodeInput}
+            appliedCoupon={appliedCoupon}
+            appliedReferral={appliedReferral}
+            promoFeedback={promoFeedback}
+            promoBusy={promoBusy}
+            onApplyPromoCode={() => handleApplyPromoCode()}
+            onClearPromoCode={handleClearPromoCode}
+            autoRenew={autoRenew}
+            setAutoRenew={setAutoRenew}
+            installmentCount={installmentCount}
+            setInstallmentCount={setInstallmentCount}
             busyAction={isAnyBusy}
             onSelectPackage={handleSelectPackage}
           />
+
+          {currentUser && (
+            <ReferralProgramCard
+              myCode={myReferralCode}
+              invitedFriends={invitedFriends}
+              incomingReferral={incomingReferral}
+              loading={referralLoading}
+              onGenerateCode={handleGenerateReferralCode}
+              onApplyIncomingCode={(code) => {
+                setPromoCodeInput(code);
+                void handleApplyPromoCode(code);
+                scrollToPackages();
+              }}
+            />
+          )}
 
           {currentUser ? (
             <MemberPaymentsAndCheckInsRow
@@ -625,6 +1025,7 @@ export default function MembershipPage() {
               busyAction={isAnyBusy}
               onExportPaymentsCsv={handleExportPaymentsCsv}
               onPayPendingAidat={handlePayAidatRow}
+              onRecoverFailedPayment={(pay) => void handleRecoverFailedManual(pay)}
               onOpenReceipt={(pay) => setReceiptModalPayment(pay)}
             />
           ) : (
@@ -649,10 +1050,13 @@ export default function MembershipPage() {
         </div>
       </section>
 
-      <PaymentReceiptModal
-        payment={receiptModalPayment}
-        onClose={() => setReceiptModalPayment(null)}
-      />
+      {receiptModalPayment && (
+        <PaymentReceiptModal
+          payment={receiptModalPayment}
+          onClose={() => setReceiptModalPayment(null)}
+          onPaymentUpdated={(updated) => setReceiptModalPayment(updated)}
+        />
+      )}
     </div>
   );
 }

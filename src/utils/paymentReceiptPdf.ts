@@ -1,12 +1,31 @@
 import QRCode from 'qrcode';
-import type { MembershipPaymentDoc } from '../types/fitness';
-import { formatCurrencyTry, formatTurkishDate, getTurkeyDateStr } from './membershipHelpers';
+import type { BillingTaxInfo, MembershipPaymentDoc } from '../types/fitness';
+import {
+  buildEArchiveInvoiceMetadata,
+  PRICING_TIER_LABELS,
+} from '../../shared/pricing/membershipPricing';
+import {
+  formatCurrencyTry,
+  formatTurkishDate,
+  getTurkeyDateStr,
+} from './membershipHelpers';
+
+export type ReceiptDocumentKind = 'receipt' | 'e-archive';
 
 export interface PaymentReceiptData {
+  documentKind: ReceiptDocumentKind;
   receiptNumber: string;
+  eArchiveInvoiceNo: string;
+  eArchiveEttn: string;
   paymentId: string;
   issuedDate: string;
   memberName: string;
+  billingTitle: string;
+  billingTaxId: string;
+  billingTaxOffice: string;
+  sellerTitle: string;
+  sellerTaxId: string;
+  sellerTaxOffice: string;
   packageName: string;
   durationMonths: number;
   transactionType: string;
@@ -16,6 +35,14 @@ export interface PaymentReceiptData {
   maskedCard: string;
   periodStart: string;
   periodEnd: string;
+  originalAmountTry: number;
+  discountAmountTry: number;
+  couponCode?: string;
+  pricingTierLabel?: string;
+  referralCodeUsed?: string;
+  installmentCount: number;
+  monthlyInstallmentTry: number;
+  autoRenew: boolean;
   grossAmountTry: number;
   netAmountTry: number;
   vatRatePct: number;
@@ -24,27 +51,66 @@ export interface PaymentReceiptData {
   verificationPayload: string;
 }
 
-export function buildReceiptNumber(payment: Pick<MembershipPaymentDoc, 'id' | 'receiptNumber' | 'paidDate' | 'periodStart'>): string {
+export function buildReceiptNumber(
+  payment: Pick<
+    MembershipPaymentDoc,
+    'id' | 'receiptNumber' | 'paidDate' | 'periodStart'
+  >
+): string {
   if (payment.receiptNumber && payment.receiptNumber.trim()) {
     return payment.receiptNumber.trim();
   }
-  const dateSource = payment.paidDate || payment.periodStart || getTurkeyDateStr();
-  const year = /^\d{4}/.test(dateSource) ? dateSource.slice(0, 4) : String(new Date().getFullYear());
-  const cleanId = (payment.id || '000000').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  const dateSource =
+    payment.paidDate || payment.periodStart || getTurkeyDateStr();
+  const year = /^\d{4}/.test(dateSource)
+    ? dateSource.slice(0, 4)
+    : String(new Date().getFullYear());
+  const cleanId = (payment.id || '000000')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase();
   const suffix = cleanId.slice(-6).padStart(6, '0');
   return `AF-${year}-${suffix}`;
 }
 
 export function buildPaymentReceiptData(
   payment: MembershipPaymentDoc,
-  locale: 'tr' | 'en' = 'tr'
+  locale: 'tr' | 'en' = 'tr',
+  documentKind: ReceiptDocumentKind = 'receipt',
+  billingOverride?: BillingTaxInfo
 ): PaymentReceiptData {
   const receiptNumber = buildReceiptNumber(payment);
-  const issuedDate = payment.paidDate || payment.periodStart || getTurkeyDateStr();
+  const issuedDate =
+    payment.paidDate || payment.periodStart || getTurkeyDateStr();
+  const fallbackArchive = buildEArchiveInvoiceMetadata(
+    payment.providerTransactionId || payment.id,
+    issuedDate
+  );
+  const eArchiveInvoiceNo =
+    payment.eArchiveInvoiceNo?.trim() || fallbackArchive.eArchiveInvoiceNo;
+  const eArchiveEttn =
+    payment.eArchiveEttn?.trim() || fallbackArchive.eArchiveEttn;
+
   const grossAmountTry = Math.max(0, Number(payment.amountTry) || 0);
+  const originalAmountTry = Math.max(
+    grossAmountTry,
+    Number(payment.originalAmountTry) || grossAmountTry
+  );
+  const discountAmountTry = Math.max(
+    0,
+    Number(payment.discountAmountTry) ||
+      Math.max(0, originalAmountTry - grossAmountTry)
+  );
   const vatRatePct = 20;
-  const netAmountTry = Number((grossAmountTry / (1 + vatRatePct / 100)).toFixed(2));
+  const netAmountTry = Number(
+    (grossAmountTry / (1 + vatRatePct / 100)).toFixed(2)
+  );
   const vatAmountTry = Number((grossAmountTry - netAmountTry).toFixed(2));
+  const installmentCount = Math.max(1, Number(payment.installmentCount) || 1);
+  const monthlyInstallmentTry =
+    Number(payment.monthlyInstallmentTry) ||
+    (installmentCount > 1
+      ? Number((grossAmountTry / installmentCount).toFixed(2))
+      : grossAmountTry);
 
   let providerLabel: string = payment.paymentMethod;
   if (payment.paymentProvider === 'stripe') {
@@ -67,11 +133,45 @@ export function buildPaymentReceiptData(
         : 'ÖDENDİ'
       : payment.status.toUpperCase();
 
+  const memberName =
+    payment.memberName || (locale === 'en' ? 'Member' : 'Üye');
+  const billingTitle =
+    billingOverride?.billingTitle?.trim() ||
+    payment.billingTitle?.trim() ||
+    memberName;
+  const billingTaxId =
+    billingOverride?.billingTaxId?.trim() ||
+    payment.billingTaxId?.trim() ||
+    '11111111111';
+  const billingTaxOffice =
+    billingOverride?.billingTaxOffice?.trim() ||
+    payment.billingTaxOffice?.trim() ||
+    (locale === 'en' ? 'Individual / Retail' : 'Bireysel / Nihai Tüketici');
+
+  const pricingTierLabel =
+    payment.pricingTier && payment.pricingTier !== 'standart'
+      ? PRICING_TIER_LABELS[payment.pricingTier]
+      : undefined;
+
+  const verificationPayload =
+    documentKind === 'e-archive'
+      ? `GIB-EARSIV|${eArchiveInvoiceNo}|${eArchiveEttn}|${grossAmountTry}TRY|${issuedDate}`
+      : `AKIN-RECEIPT|${receiptNumber}|${payment.id}|${grossAmountTry}TRY|${issuedDate}`;
+
   return {
+    documentKind,
     receiptNumber,
+    eArchiveInvoiceNo,
+    eArchiveEttn,
     paymentId: payment.id,
     issuedDate,
-    memberName: payment.memberName || (locale === 'en' ? 'Member' : 'Üye'),
+    memberName,
+    billingTitle,
+    billingTaxId,
+    billingTaxOffice,
+    sellerTitle: 'AKIN FITNESS SPOR HIZMETLERI LTD. STI.',
+    sellerTaxId: '3820541902',
+    sellerTaxOffice: 'Kadikoy V.D.',
     packageName: payment.packageName,
     durationMonths: payment.durationMonths,
     transactionType: payment.transactionType,
@@ -81,12 +181,20 @@ export function buildPaymentReceiptData(
     maskedCard,
     periodStart: payment.periodStart,
     periodEnd: payment.periodEnd,
+    originalAmountTry,
+    discountAmountTry,
+    couponCode: payment.couponCode,
+    pricingTierLabel,
+    referralCodeUsed: payment.referralCodeUsed,
+    installmentCount,
+    monthlyInstallmentTry,
+    autoRenew: Boolean(payment.autoRenew),
     grossAmountTry,
     netAmountTry,
     vatRatePct,
     vatAmountTry,
     statusLabel,
-    verificationPayload: `AKIN-RECEIPT|${receiptNumber}|${payment.id}|${grossAmountTry}TRY|${issuedDate}`,
+    verificationPayload,
   };
 }
 
@@ -176,38 +284,137 @@ function assemblePdfDocument(objects: Array<Uint8Array[]>): Uint8Array {
 }
 
 /**
- * Canvas erişilemeyen ortamlarda (ör. headless testler) standart vektörel %PDF-1.4 A4 makbuz üretir.
+ * Canvas erişilemeyen ortamlarda (ör. headless testler) standart vektörel %PDF-1.4 A4 makbuz veya e-Arşiv Fatura üretir.
  */
 export function buildVectorFallbackReceiptPdfBytes(
   receipt: PaymentReceiptData
 ): Uint8Array {
+  const isEArchive = receipt.documentKind === 'e-archive';
   const lines: Array<{ y: number; size: number; bold?: boolean; text: string }> = [
-    { y: 785, size: 18, bold: true, text: 'AKIN FITNESS SALONU' },
-    { y: 765, size: 11, text: 'ELEKTRONIK ODEME MAKBUZU / PAYMENT RECEIPT' },
-    { y: 730, size: 10, bold: true, text: `Makbuz No: ${receipt.receiptNumber}` },
-    { y: 714, size: 10, text: `Duzenlenme Tarihi: ${receipt.issuedDate}` },
-    { y: 698, size: 10, text: `Durum: ${receipt.statusLabel}` },
-    { y: 668, size: 10, bold: true, text: `Uye: ${receipt.memberName}` },
-    { y: 650, size: 10, text: `Islem Turu: ${receipt.transactionType}` },
-    { y: 632, size: 10, text: `Paket / Hizmet: ${receipt.packageName} (${receipt.durationMonths} Ay)` },
-    { y: 614, size: 10, text: `Hizmet Donemi: ${receipt.periodStart} - ${receipt.periodEnd}` },
-    { y: 596, size: 10, text: `Odeme Kanali: ${receipt.providerLabel}` },
-    { y: 578, size: 10, text: `Islem Referans No: ${receipt.providerTransactionId}` },
-    ...(receipt.maskedCard
-      ? [{ y: 560, size: 10, text: `Kart Bilgisi: ${receipt.maskedCard}` }]
+    { y: 788, size: 17, bold: true, text: 'AKIN FITNESS SALONU' },
+    {
+      y: 768,
+      size: 11,
+      text: isEArchive
+        ? 'GIB e-ARSIV FATURA / ELECTRONIC ARCHIVE INVOICE'
+        : 'ELEKTRONIK ODEME MAKBUZU / PAYMENT RECEIPT',
+    },
+    {
+      y: 734,
+      size: 10,
+      bold: true,
+      text: isEArchive
+        ? `Fatura No: ${receipt.eArchiveInvoiceNo}  |  Makbuz: ${receipt.receiptNumber}`
+        : `Makbuz No: ${receipt.receiptNumber}`,
+    },
+    ...(isEArchive
+      ? [
+          { y: 718, size: 9, text: `ETTN: ${receipt.eArchiveEttn}` },
+          {
+            y: 702,
+            size: 9,
+            text: `Satici: ${receipt.sellerTitle} | VKN: ${receipt.sellerTaxId} (${receipt.sellerTaxOffice})`,
+          },
+          {
+            y: 686,
+            size: 9,
+            text: `Alici: ${receipt.billingTitle} | VKN/TCKN: ${receipt.billingTaxId} (${receipt.billingTaxOffice})`,
+          },
+        ]
+      : [
+          { y: 716, size: 10, text: `Duzenlenme Tarihi: ${receipt.issuedDate}` },
+          { y: 700, size: 10, text: `Durum: ${receipt.statusLabel}` },
+          { y: 676, size: 10, bold: true, text: `Uye: ${receipt.memberName}` },
+        ]),
+    { y: 656, size: 10, text: `Duzenlenme Tarihi: ${receipt.issuedDate} | Durum: ${receipt.statusLabel}` },
+    { y: 638, size: 10, text: `Islem Turu: ${receipt.transactionType}` },
+    {
+      y: 620,
+      size: 10,
+      text: `Paket / Hizmet: ${receipt.packageName} (${receipt.durationMonths} Ay)`,
+    },
+    {
+      y: 602,
+      size: 10,
+      text: `Hizmet Donemi: ${receipt.periodStart} - ${receipt.periodEnd}`,
+    },
+    {
+      y: 584,
+      size: 10,
+      text: `Odeme Kanali: ${receipt.providerLabel}${
+        receipt.autoRenew ? ' (Otomatik Yenileme)' : ''
+      }`,
+    },
+    {
+      y: 566,
+      size: 10,
+      text: `Islem Referans No: ${receipt.providerTransactionId}`,
+    },
+    ...(receipt.installmentCount > 1
+      ? [
+          {
+            y: 548,
+            size: 10,
+            text: `Taksit Plani: ${receipt.installmentCount} Taksit x ${receipt.monthlyInstallmentTry.toFixed(
+              2
+            )} TRY`,
+          },
+        ]
       : []),
-    { y: 520, size: 10, text: `Matrah (KDV Haric): ${receipt.netAmountTry.toFixed(2)} TRY` },
-    { y: 502, size: 10, text: `KDV (%${receipt.vatRatePct}): ${receipt.vatAmountTry.toFixed(2)} TRY` },
-    { y: 480, size: 13, bold: true, text: `GENEL TOPLAM: ${receipt.grossAmountTry.toFixed(2)} TRY` },
-    { y: 430, size: 9, text: `Dogrulama Kodu: ${receipt.verificationPayload}` },
+    ...(receipt.maskedCard
+      ? [{ y: 530, size: 10, text: `Kart Bilgisi: ${receipt.maskedCard}` }]
+      : []),
+    ...(receipt.discountAmountTry > 0
+      ? [
+          {
+            y: 504,
+            size: 10,
+            text: `Liste Fiyati: ${receipt.originalAmountTry.toFixed(
+              2
+            )} TRY | Indirim: -${receipt.discountAmountTry.toFixed(2)} TRY${
+              receipt.couponCode ? ` (${receipt.couponCode})` : ''
+            }`,
+          },
+        ]
+      : []),
+    {
+      y: 484,
+      size: 10,
+      text: `Matrah (KDV Haric): ${receipt.netAmountTry.toFixed(2)} TRY`,
+    },
+    {
+      y: 466,
+      size: 10,
+      text: `KDV (%${receipt.vatRatePct}): ${receipt.vatAmountTry.toFixed(2)} TRY`,
+    },
+    {
+      y: 444,
+      size: 13,
+      bold: true,
+      text: `GENEL TOPLAM: ${receipt.grossAmountTry.toFixed(2)} TRY`,
+    },
+    {
+      y: 404,
+      size: 8,
+      text: `Dogrulama Kodu: ${receipt.verificationPayload}`,
+    },
+    ...(isEArchive
+      ? [
+          {
+            y: 386,
+            size: 8,
+            text: 'e-Arsiv izni kapsaminda elektronik ortamda duzenlenmistir. G.I.B. portalindan ETTN ile dogrulanabilir.',
+          },
+        ]
+      : []),
   ];
 
   const streamOps = [
-    '0.07 0.08 0.09 rg 42 748 511 54 re f',
-    '0.00 1.00 0.40 rg 42 745 511 3 re f',
+    '0.07 0.08 0.09 rg 42 752 511 54 re f',
+    '0.00 1.00 0.40 rg 42 749 511 3 re f',
     ...lines.map((line) => {
       const font = line.bold ? '/F2' : '/F1';
-      const color = line.y >= 750 ? '1 1 1 rg' : '0.10 0.12 0.15 rg';
+      const color = line.y >= 755 ? '1 1 1 rg' : '0.10 0.12 0.15 rg';
       return `${color} BT ${font} ${line.size} Tf 52 ${line.y} Td (${escapePdfLiteralString(
         line.text
       )}) Tj ET`;
@@ -298,13 +505,12 @@ async function renderReceiptCanvasJpeg(
   if (!ctx) return null;
 
   const isEn = locale === 'en';
+  const isEArchive = receipt.documentKind === 'e-archive';
   const dateLocale = isEn ? 'en-US' : 'tr-TR';
 
-  // Temiz A4 beyaz kağıt yüzeyi
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
 
-  // Üst koyu kurumsal başlık bandı
   ctx.fillStyle = '#121416';
   ctx.fillRect(0, 0, width, 240);
   ctx.fillStyle = '#00ff66';
@@ -312,60 +518,98 @@ async function renderReceiptCanvasJpeg(
 
   ctx.fillStyle = '#00ff66';
   ctx.font = 'bold 24px sans-serif';
-  ctx.fillText(isEn ? 'PAYMENT RECEIPT' : 'ELEKTRONİK ÖDEME MAKBUZU', 84, 78);
+  ctx.fillText(
+    isEArchive
+      ? isEn
+        ? 'E-ARCHIVE INVOICE (GIB)'
+        : 'GİB e-ARŞİV FATURA'
+      : isEn
+      ? 'PAYMENT RECEIPT'
+      : 'ELEKTRONİK ÖDEME MAKBUZU',
+    84,
+    76
+  );
 
   ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 46px sans-serif';
-  ctx.fillText('AKIN FİTNESS SALONU', 84, 138);
+  ctx.font = 'bold 44px sans-serif';
+  ctx.fillText('AKIN FİTNESS SALONU', 84, 134);
 
   ctx.fillStyle = '#94a3b8';
-  ctx.font = '22px sans-serif';
+  ctx.font = '21px sans-serif';
   ctx.fillText(
-    isEn
+    isEArchive
+      ? `${receipt.sellerTitle} · VKN: ${receipt.sellerTaxId} (${receipt.sellerTaxOffice})`
+      : isEn
       ? 'Membership, Dues & Virtual POS Transaction Confirmation'
       : 'Üyelik, Aidat & Sanal POS Tahsilat Belgesi',
     84,
-    182
+    180
   );
 
-  // Sağ üst makbuz numarası ve durum
   ctx.textAlign = 'right';
   ctx.fillStyle = '#94a3b8';
   ctx.font = '20px sans-serif';
-  ctx.fillText(isEn ? 'Receipt No' : 'Makbuz No', width - 84, 86);
+  ctx.fillText(
+    isEArchive
+      ? isEn
+        ? 'Invoice No'
+        : 'e-Arşiv Fatura No'
+      : isEn
+      ? 'Receipt No'
+      : 'Makbuz No',
+    width - 84,
+    84
+  );
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 30px monospace';
-  ctx.fillText(receipt.receiptNumber, width - 84, 126);
+  ctx.font = 'bold 28px monospace';
+  ctx.fillText(
+    isEArchive ? receipt.eArchiveInvoiceNo : receipt.receiptNumber,
+    width - 84,
+    124
+  );
   ctx.fillStyle = '#00ff66';
-  ctx.font = 'bold 22px sans-serif';
-  ctx.fillText(receipt.statusLabel, width - 84, 170);
+  ctx.font = 'bold 21px sans-serif';
+  ctx.fillText(receipt.statusLabel, width - 84, 168);
   ctx.textAlign = 'left';
 
-  // Bilgi Kartı Satırları
-  let cursorY = 330;
-  const rowGap = 76;
+  let cursorY = 308;
+  const rowGap = 62;
 
   const drawRow = (label: string, value: string, mono = false) => {
     ctx!.fillStyle = '#64748b';
-    ctx!.font = '600 22px sans-serif';
+    ctx!.font = '600 20px sans-serif';
     ctx!.fillText(label, 84, cursorY);
 
     ctx!.fillStyle = '#0f172a';
-    ctx!.font = mono ? 'bold 24px monospace' : '600 25px sans-serif';
+    ctx!.font = mono ? 'bold 21px monospace' : '600 22px sans-serif';
     ctx!.textAlign = 'right';
     ctx!.fillText(value, width - 84, cursorY);
     ctx!.textAlign = 'left';
 
     ctx!.strokeStyle = '#e2e8f0';
-    ctx!.lineWidth = 2;
+    ctx!.lineWidth = 1.5;
     ctx!.beginPath();
-    ctx!.moveTo(84, cursorY + 24);
-    ctx!.lineTo(width - 84, cursorY + 24);
+    ctx!.moveTo(84, cursorY + 20);
+    ctx!.lineTo(width - 84, cursorY + 20);
     ctx!.stroke();
     cursorY += rowGap;
   };
 
-  drawRow(isEn ? 'Member Name' : 'Üye Adı Soyadı', receipt.memberName);
+  if (isEArchive) {
+    drawRow('ETTN', receipt.eArchiveEttn, true);
+    drawRow(
+      isEn ? 'Buyer / Billing Title' : 'Alıcı / Fatura Unvanı',
+      receipt.billingTitle
+    );
+    drawRow(
+      isEn ? 'Tax ID / TCKN' : 'VKN / TCKN & Vergi Dairesi',
+      `${receipt.billingTaxId} · ${receipt.billingTaxOffice}`,
+      true
+    );
+  } else {
+    drawRow(isEn ? 'Member Name' : 'Üye Adı Soyadı', receipt.memberName);
+  }
+
   drawRow(
     isEn ? 'Issue Date' : 'Düzenlenme Tarihi',
     formatTurkishDate(receipt.issuedDate, dateLocale)
@@ -382,78 +626,126 @@ async function renderReceiptCanvasJpeg(
       dateLocale
     )}`
   );
-  drawRow(isEn ? 'Payment Channel' : 'Ödeme Kanalı', receipt.providerLabel);
+  drawRow(
+    isEn ? 'Payment Channel' : 'Ödeme Kanalı',
+    `${receipt.providerLabel}${
+      receipt.autoRenew
+        ? isEn
+          ? ' (Auto-Renew)'
+          : ' (Otomatik Yenileme)'
+        : ''
+    }`
+  );
   drawRow(
     isEn ? 'Reference / Transaction ID' : 'Referans / İşlem No',
     receipt.providerTransactionId,
     true
   );
+  if (receipt.installmentCount > 1) {
+    drawRow(
+      isEn ? 'Installment Plan' : 'Taksit Planı',
+      `${receipt.installmentCount} x ${receipt.monthlyInstallmentTry.toFixed(2)} TL`
+    );
+  }
+  if (receipt.couponCode || receipt.pricingTierLabel || receipt.referralCodeUsed) {
+    const campaignDesc = [
+      receipt.pricingTierLabel,
+      receipt.couponCode ? `Kupon: ${receipt.couponCode}` : null,
+      receipt.referralCodeUsed ? `Davet: ${receipt.referralCodeUsed}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    drawRow(isEn ? 'Applied Campaign' : 'Uygulanan Kampanya', campaignDesc);
+  }
   if (receipt.maskedCard) {
     drawRow(isEn ? 'Card' : 'Kart Bilgisi', receipt.maskedCard, true);
   }
 
-  // Tutar Özeti Kutusu
-  cursorY += 36;
+  cursorY += 20;
+  const boxHeight = receipt.discountAmountTry > 0 ? 290 : 240;
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(84, cursorY, width - 168, 250);
+  ctx.fillRect(84, cursorY, width - 168, boxHeight);
   ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 2;
-  ctx.strokeRect(84, cursorY, width - 168, 250);
+  ctx.strokeRect(84, cursorY, width - 168, boxHeight);
 
   const summaryRightX = width - 120;
   const summaryLeftX = 120;
+  let sumY = cursorY + 50;
+
+  if (receipt.discountAmountTry > 0) {
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 22px sans-serif';
+    ctx.fillText(
+      isEn ? 'List Price / Discount' : 'Liste Tutarı / İndirim',
+      summaryLeftX,
+      sumY
+    );
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#059669';
+    ctx.font = '600 22px monospace';
+    ctx.fillText(
+      `${receipt.originalAmountTry.toFixed(2)} TL  (-${receipt.discountAmountTry.toFixed(2)} TL)`,
+      summaryRightX,
+      sumY
+    );
+    ctx.textAlign = 'left';
+    sumY += 46;
+  }
 
   ctx.fillStyle = '#475569';
-  ctx.font = '600 23px sans-serif';
+  ctx.font = '600 22px sans-serif';
   ctx.fillText(
-    isEn ? 'Subtotal (Excl. VAT)' : 'Ara Toplam (KDV Hariç)',
+    isEn ? 'Tax Base (Excl. VAT)' : 'Matrah (KDV Hariç)',
     summaryLeftX,
-    cursorY + 58
+    sumY
   );
   ctx.textAlign = 'right';
   ctx.fillStyle = '#0f172a';
-  ctx.font = '600 24px monospace';
-  ctx.fillText(`${receipt.netAmountTry.toFixed(2)} TL`, summaryRightX, cursorY + 58);
+  ctx.font = '600 23px monospace';
+  ctx.fillText(`${receipt.netAmountTry.toFixed(2)} TL`, summaryRightX, sumY);
+  sumY += 46;
 
   ctx.textAlign = 'left';
   ctx.fillStyle = '#475569';
-  ctx.font = '600 23px sans-serif';
+  ctx.font = '600 22px sans-serif';
   ctx.fillText(
     `${isEn ? 'VAT' : 'KDV'} (%${receipt.vatRatePct})`,
     summaryLeftX,
-    cursorY + 108
+    sumY
   );
   ctx.textAlign = 'right';
   ctx.fillStyle = '#0f172a';
-  ctx.font = '600 24px monospace';
-  ctx.fillText(`${receipt.vatAmountTry.toFixed(2)} TL`, summaryRightX, cursorY + 108);
+  ctx.font = '600 23px monospace';
+  ctx.fillText(`${receipt.vatAmountTry.toFixed(2)} TL`, summaryRightX, sumY);
+  sumY += 26;
 
   ctx.strokeStyle = '#cbd5e1';
   ctx.beginPath();
-  ctx.moveTo(summaryLeftX, cursorY + 138);
-  ctx.lineTo(summaryRightX, cursorY + 138);
+  ctx.moveTo(summaryLeftX, sumY);
+  ctx.lineTo(summaryRightX, sumY);
   ctx.stroke();
+  sumY += 54;
 
   ctx.textAlign = 'left';
   ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 30px sans-serif';
+  ctx.font = 'bold 28px sans-serif';
   ctx.fillText(
     isEn ? 'TOTAL PAID (VAT INCL.)' : 'GENEL TOPLAM (KDV DAHİL)',
     summaryLeftX,
-    cursorY + 198
+    sumY
   );
   ctx.textAlign = 'right';
   ctx.fillStyle = '#059669';
-  ctx.font = 'bold 38px sans-serif';
-  ctx.fillText(formatCurrencyTry(receipt.grossAmountTry), summaryRightX, cursorY + 200);
+  ctx.font = 'bold 36px sans-serif';
+  ctx.fillText(formatCurrencyTry(receipt.grossAmountTry), summaryRightX, sumY + 2);
   ctx.textAlign = 'left';
 
-  // Alt doğrulama QR ve açıklama
-  const footerY = height - 290;
+  const footerY = height - 260;
   try {
     const qrCanvas = document.createElement('canvas');
     await QRCode.toCanvas(qrCanvas, receipt.verificationPayload, {
-      width: 170,
+      width: 164,
       margin: 1,
       color: { dark: '#0f172a', light: '#ffffff' },
     });
@@ -465,21 +757,31 @@ async function renderReceiptCanvasJpeg(
   ctx.fillStyle = '#0f172a';
   ctx.font = 'bold 22px sans-serif';
   ctx.fillText(
-    isEn ? 'Electronic Verification' : 'Elektronik Makbuz Doğrulaması',
-    285,
-    footerY + 42
+    isEArchive
+      ? isEn
+        ? 'e-Archive Invoice Verification (ETTN)'
+        : 'e-Arşiv Fatura Elektronik Doğrulama'
+      : isEn
+      ? 'Electronic Verification'
+      : 'Elektronik Makbuz Doğrulaması',
+    275,
+    footerY + 40
   );
   ctx.fillStyle = '#64748b';
-  ctx.font = '20px sans-serif';
+  ctx.font = '19px sans-serif';
   ctx.fillText(
-    isEn
+    isEArchive
+      ? isEn
+        ? 'Issued electronically under Turkish Revenue Administration (GIB) e-Archive regulations.'
+        : 'e-Arşiv izni kapsamında elektronik ortamda düzenlenmiştir. ETTN ile doğrulanabilir.'
+      : isEn
       ? 'This document serves as an official digital payment receipt for Akın Fitness Gym.'
       : 'Bu belge Akın Fitness Salonu üyelik ve aidat tahsilatı için düzenlenmiş dijital makbuzdur.',
-    285,
-    footerY + 82
+    275,
+    footerY + 80
   );
-  ctx.font = '18px monospace';
-  ctx.fillText(receipt.verificationPayload, 285, footerY + 122);
+  ctx.font = '17px monospace';
+  ctx.fillText(receipt.verificationPayload.slice(0, 72), 275, footerY + 118);
 
   try {
     const jpegUrl = canvas.toDataURL('image/jpeg', 0.93);
@@ -493,31 +795,58 @@ async function renderReceiptCanvasJpeg(
 
 export async function generatePaymentReceiptPdfBytes(
   payment: MembershipPaymentDoc,
-  locale: 'tr' | 'en' = 'tr'
+  locale: 'tr' | 'en' = 'tr',
+  documentKind: ReceiptDocumentKind = 'receipt',
+  billingOverride?: BillingTaxInfo
 ): Promise<{
   bytes: Uint8Array;
   filename: string;
   receipt: PaymentReceiptData;
 }> {
-  const receipt = buildPaymentReceiptData(payment, locale);
+  const receipt = buildPaymentReceiptData(
+    payment,
+    locale,
+    documentKind,
+    billingOverride
+  );
   const rendered = await renderReceiptCanvasJpeg(receipt, locale);
   const bytes = rendered
-    ? buildJpegEmbeddedA4PdfBytes(rendered.jpegBytes, rendered.width, rendered.height)
+    ? buildJpegEmbeddedA4PdfBytes(
+        rendered.jpegBytes,
+        rendered.width,
+        rendered.height
+      )
     : buildVectorFallbackReceiptPdfBytes(receipt);
 
-  const safeNum = receipt.receiptNumber.replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeNum = (
+    documentKind === 'e-archive'
+      ? receipt.eArchiveInvoiceNo
+      : receipt.receiptNumber
+  ).replace(/[^a-zA-Z0-9_-]/g, '');
+  const prefix =
+    documentKind === 'e-archive'
+      ? 'akin-fitness-e-arsiv-fatura'
+      : 'akin-fitness-makbuz';
+
   return {
     bytes,
-    filename: `akin-fitness-makbuz-${safeNum}.pdf`,
+    filename: `${prefix}-${safeNum}.pdf`,
     receipt,
   };
 }
 
 export async function downloadPaymentReceiptPdf(
   payment: MembershipPaymentDoc,
-  locale: 'tr' | 'en' = 'tr'
+  locale: 'tr' | 'en' = 'tr',
+  documentKind: ReceiptDocumentKind = 'receipt',
+  billingOverride?: BillingTaxInfo
 ): Promise<PaymentReceiptData> {
-  const { bytes, filename, receipt } = await generatePaymentReceiptPdfBytes(payment, locale);
+  const { bytes, filename, receipt } = await generatePaymentReceiptPdfBytes(
+    payment,
+    locale,
+    documentKind,
+    billingOverride
+  );
   const arrayBuffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(arrayBuffer).set(bytes);
   const blob = new Blob([arrayBuffer], { type: 'application/pdf' });

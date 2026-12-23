@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   collection,
@@ -8,13 +8,16 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { db } from '../firebase';
 import type {
   GymCheckInDoc,
   MembershipPackageDoc,
   MembershipPaymentDoc,
+  OnlinePaymentProvider,
   PaymentMethod,
+  ReferralCodeDoc,
+  ReferralRecordDoc,
   UserMembershipDoc,
 } from '../types/fitness';
 import {
@@ -30,11 +33,19 @@ import {
 } from '../utils/membershipHelpers';
 import {
   markAidatPaymentPaid,
+  type MembershipCheckoutPricingOptions,
+  type PosPaymentMetadata,
   purchaseOrRenewMembership,
   recordGymCheckIn,
   recordGymCheckOut,
+  recoverFailedMembershipPayment,
+  toggleMembershipAutoRenew,
   toggleMembershipFreeze,
 } from '../services/membershipService';
+import {
+  fetchMemberReferralOverview,
+  getOrCreateMemberReferralCode,
+} from '../services/referralService';
 import {
   useFirestoreCollectionQuery,
   useFirestoreDocumentQuery,
@@ -42,6 +53,7 @@ import {
 
 export function useMembershipData(currentUser: User | null) {
   const uid = currentUser?.uid ?? 'anon';
+  const queryClient = useQueryClient();
   const [busyAction, setBusyAction] = useState(false);
 
   const { data: packages = DEFAULT_MEMBERSHIP_PACKAGES, isLoading: packagesLoading } =
@@ -143,6 +155,33 @@ export function useMembershipData(currentUser: User | null) {
       },
     });
 
+  const {
+    data: referralOverview = {
+      myCode: null as ReferralCodeDoc | null,
+      invitedFriends: [] as ReferralRecordDoc[],
+      incomingReferral: null as ReferralRecordDoc | null,
+    },
+    isLoading: referralLoading,
+  } = useQuery({
+    queryKey: ['memberReferrals', uid],
+    enabled: Boolean(currentUser),
+    staleTime: 60_000,
+    queryFn: () => fetchMemberReferralOverview(uid),
+  });
+
+  const refreshReferrals = useCallback(async () => {
+    if (!currentUser) return;
+    await queryClient.invalidateQueries({ queryKey: ['memberReferrals', uid] });
+  }, [currentUser, queryClient, uid]);
+
+  const handleGenerateReferralCode = useCallback(async () => {
+    if (!currentUser) return;
+    const memberName =
+      currentUser.displayName || currentUser.email?.split('@')[0] || 'Üye';
+    await getOrCreateMemberReferralCode(currentUser.uid, memberName);
+    await queryClient.invalidateQueries({ queryKey: ['memberReferrals', uid] });
+  }, [currentUser, queryClient, uid]);
+
   const todayStr = useMemo(() => getTurkeyDateStr(), []);
   const effectiveStatus = useMemo(
     () => getEffectiveMembershipStatus(membership, todayStr),
@@ -174,6 +213,11 @@ export function useMembershipData(currentUser: User | null) {
     [packages]
   );
 
+  const failedPayment = useMemo(
+    () => payments.find((p) => p.status === 'başarısız') ?? null,
+    [payments]
+  );
+
   const purchaseMutation = useMutation({
     mutationFn: purchaseOrRenewMembership,
   });
@@ -184,6 +228,14 @@ export function useMembershipData(currentUser: User | null) {
       nextStatus: 'aktif' | 'dondurulmuş';
       reason: string;
     }) => toggleMembershipFreeze(vars.uid, vars.nextStatus, vars.reason),
+  });
+
+  const autoRenewMutation = useMutation({
+    mutationFn: toggleMembershipAutoRenew,
+  });
+
+  const recoverFailedMutation = useMutation({
+    mutationFn: recoverFailedMembershipPayment,
   });
 
   const checkInMutation = useMutation({
@@ -201,13 +253,8 @@ export function useMembershipData(currentUser: User | null) {
   const handlePurchaseOrRenew = async (
     selectedPackage: MembershipPackageDoc,
     paymentMethod: PaymentMethod,
-    posMeta?: {
-      paymentProvider?: 'stripe' | 'iyzico' | 'manual';
-      providerTransactionId?: string;
-      receiptNumber?: string;
-      cardLast4?: string;
-      cardBrand?: string;
-    }
+    posMeta?: PosPaymentMetadata,
+    pricingOptions?: MembershipCheckoutPricingOptions
   ) => {
     if (!currentUser) {
       throw new Error('Üyelik işlemi için giriş yapmalısınız.');
@@ -223,6 +270,7 @@ export function useMembershipData(currentUser: User | null) {
         paymentMethod,
         existingMembership: membership,
         posMeta,
+        pricingOptions,
       });
     } finally {
       setBusyAction(false);
@@ -240,6 +288,47 @@ export function useMembershipData(currentUser: User | null) {
         uid: currentUser.uid,
         nextStatus,
         reason,
+      });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleToggleAutoRenew = async (
+    nextAutoRenew: boolean,
+    subscriptionProvider?: OnlinePaymentProvider
+  ) => {
+    if (!currentUser || !membership) return;
+    setBusyAction(true);
+    try {
+      await autoRenewMutation.mutateAsync({
+        userId: currentUser.uid,
+        autoRenew: nextAutoRenew,
+        subscriptionProvider:
+          subscriptionProvider || membership.subscriptionProvider || 'iyzico',
+        endDate: membership.endDate,
+      });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRecoverFailedPayment = async (
+    paymentId: string,
+    paymentMethod: PaymentMethod,
+    posMeta?: PosPaymentMetadata
+  ) => {
+    if (!currentUser) {
+      throw new Error('Ödeme kurtarma işlemi için giriş yapmalısınız.');
+    }
+    setBusyAction(true);
+    try {
+      return await recoverFailedMutation.mutateAsync({
+        userId: currentUser.uid,
+        paymentId,
+        paymentMethod,
+        membership,
+        posMeta,
       });
     } finally {
       setBusyAction(false);
@@ -283,13 +372,7 @@ export function useMembershipData(currentUser: User | null) {
   const handlePayPendingAidat = async (
     paymentId: string,
     paymentMethod: PaymentMethod,
-    posMeta?: {
-      paymentProvider?: 'stripe' | 'iyzico' | 'manual';
-      providerTransactionId?: string;
-      receiptNumber?: string;
-      cardLast4?: string;
-      cardBrand?: string;
-    }
+    posMeta?: PosPaymentMetadata
   ) => {
     if (!currentUser) {
       throw new Error('Aidat ödemesi için giriş yapmalısınız.');
@@ -317,6 +400,7 @@ export function useMembershipData(currentUser: User | null) {
     payments,
     paymentsLoading,
     duesSummary,
+    failedPayment,
     checkIns,
     checkInsLoading,
     attendanceStats,
@@ -324,8 +408,16 @@ export function useMembershipData(currentUser: User | null) {
     todayStr,
     qrValue,
     busyAction,
+    myReferralCode: referralOverview.myCode,
+    invitedFriends: referralOverview.invitedFriends,
+    incomingReferral: referralOverview.incomingReferral,
+    referralLoading,
+    refreshReferrals,
+    handleGenerateReferralCode,
     handlePurchaseOrRenew,
     handleToggleFreeze,
+    handleToggleAutoRenew,
+    handleRecoverFailedPayment,
     handleSelfCheckIn,
     handleSelfCheckOut,
     handlePayPendingAidat,

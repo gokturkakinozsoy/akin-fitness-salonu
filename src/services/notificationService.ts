@@ -8,6 +8,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { dispatchServerPushNotification } from './pushNotificationApi';
 import type {
   AppNotificationDoc,
   NotificationActionView,
@@ -24,6 +25,25 @@ export interface CreateNotificationInput {
   actionView?: NotificationActionView;
   relatedId?: string;
   deterministicId?: string;
+  skipServerPush?: boolean;
+}
+
+function mapActionViewToPath(view?: NotificationActionView): string {
+  switch (view) {
+    case 'my-workouts':
+      return '/antrenmanlarim';
+    case 'membership':
+      return '/uyelik';
+    case 'classes':
+      return '/ders-programi';
+    case 'trainer-panel':
+      return '/antrenor';
+    case 'explore':
+      return '/kesfet';
+    case 'profile':
+    default:
+      return '/profil';
+  }
 }
 
 function sanitizeId(raw: string): string {
@@ -71,6 +91,15 @@ export async function createNotification(
       doc(db, 'users', input.recipientUserId, 'notifications', notifId),
       buildPayload(input)
     );
+    if (!input.skipServerPush) {
+      void dispatchServerPushNotification({
+        recipientUserId: input.recipientUserId,
+        title: input.title,
+        body: input.message,
+        url: mapActionViewToPath(input.actionView),
+        tag: `akin-${input.type}`,
+      });
+    }
     return notifId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, docPath);
@@ -109,6 +138,15 @@ export async function createDeterministicNotificationIfMissing(
     const snap = await getDoc(docRef);
     if (!snap.exists()) {
       await setDoc(docRef, buildPayload(input));
+      if (!input.skipServerPush) {
+        void dispatchServerPushNotification({
+          recipientUserId: input.recipientUserId,
+          title: input.title,
+          body: input.message,
+          url: mapActionViewToPath(input.actionView),
+          tag: `akin-${input.type}`,
+        });
+      }
     }
     try {
       if (typeof window !== 'undefined') {

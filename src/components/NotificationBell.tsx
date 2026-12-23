@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  AlertTriangle,
   Bell,
   BellOff,
   BellRing,
@@ -11,6 +12,10 @@ import {
   Clock,
   CreditCard,
   Dumbbell,
+  Gift,
+  MessageSquare,
+  RefreshCw,
+  Send,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -18,8 +23,10 @@ import type {
   NotificationActionView,
   NotificationType,
   PushNotificationPreferences,
+  PushSubscriptionChannelMode,
 } from '../types/fitness';
 import type { BrowserPushPermission } from '../utils/webPushNotifications';
+import type { SendTestPushResult } from '../hooks/usePushNotifications';
 import { notifyToast } from '../utils/toast';
 
 export interface NotificationBellPushControls {
@@ -28,12 +35,29 @@ export interface NotificationBellPushControls {
   preferences: PushNotificationPreferences;
   isPushActive: boolean;
   subscribing: boolean;
+  activeChannelMode?: PushSubscriptionChannelMode;
+  testingServerPush?: boolean;
   enablePushNotifications: () => Promise<{
     ok: boolean;
     permission: BrowserPushPermission;
+    channelMode?: PushSubscriptionChannelMode;
   }>;
   disablePushNotifications: () => Promise<void>;
   updatePreferences: (patch: Partial<PushNotificationPreferences>) => Promise<void>;
+  sendTestNotification?: (title: string, body: string) => Promise<SendTestPushResult>;
+}
+
+function getPushChannelLabel(mode?: PushSubscriptionChannelMode): string {
+  switch (mode) {
+    case 'apns':
+      return 'Apple Safari APNs Web Push';
+    case 'webpush':
+      return 'Sunucu Web Push (VAPID)';
+    case 'fcm':
+      return 'Firebase Cloud Messaging (FCM)';
+    default:
+      return 'Tarayıcı Bildirimi';
+  }
 }
 
 interface NotificationBellProps {
@@ -98,6 +122,31 @@ const TYPE_META: Record<
     icon: Calendar,
     accentClass: 'text-[#00ff66]',
   },
+  class_waitlist: {
+    label: 'Yedek Listesi',
+    icon: BellRing,
+    accentClass: 'text-[#00ff66]',
+  },
+  trainer_message: {
+    label: 'Antrenör Mesajı',
+    icon: MessageSquare,
+    accentClass: 'text-cyan-300',
+  },
+  renewal_reminder: {
+    label: 'Yenileme Hatırlatması',
+    icon: RefreshCw,
+    accentClass: 'text-amber-300',
+  },
+  payment_failed: {
+    label: 'Ödeme Kurtarma',
+    icon: AlertTriangle,
+    accentClass: 'text-red-400',
+  },
+  referral_reward: {
+    label: 'Davet Ödülü',
+    icon: Gift,
+    accentClass: 'text-[#00ff66]',
+  },
 };
 
 function formatNotificationTime(ts?: { seconds?: number }): string {
@@ -159,19 +208,26 @@ export default function NotificationBell({
         (n) =>
           n.type === 'workout_reminder' ||
           n.type === 'inactivity_reminder' ||
-          n.type === 'class_booking'
+          n.type === 'class_booking' ||
+          n.type === 'class_waitlist'
       );
     }
     if (filterGroup === 'MEMBERSHIP') {
       return notifications.filter(
-        (n) => n.type === 'membership_expiry' || n.type === 'dues_reminder'
+        (n) =>
+          n.type === 'membership_expiry' ||
+          n.type === 'dues_reminder' ||
+          n.type === 'renewal_reminder' ||
+          n.type === 'payment_failed' ||
+          n.type === 'referral_reward'
       );
     }
     return notifications.filter(
       (n) =>
         n.type === 'new_program' ||
         n.type === 'program_approved' ||
-        n.type === 'appointment_status'
+        n.type === 'appointment_status' ||
+        n.type === 'trainer_message'
     );
   }, [notifications, filterGroup]);
 
@@ -276,7 +332,7 @@ export default function NotificationBell({
                     {pushData.permission === 'denied'
                       ? t('notifications.pushBlockedHint')
                       : pushData.isPushActive
-                      ? t('notifications.pushActiveHint')
+                      ? `${getPushChannelLabel(pushData.activeChannelMode)} · ${t('notifications.pushActiveHint')}`
                       : t('notifications.pushInactiveHint')}
                   </p>
                 </div>
@@ -314,33 +370,67 @@ export default function NotificationBell({
               </div>
 
               {pushData.isPushActive && (
-                <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-[#cbd5e1]">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pushData.preferences.approvedAppointments}
-                      onChange={(e) =>
-                        void pushData.updatePreferences({
-                          approvedAppointments: e.target.checked,
-                        })
-                      }
-                      className="accent-[#00ff66] rounded"
-                    />
-                    <span>{t('notifications.pushPrefAppointments')}</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pushData.preferences.upcomingClasses}
-                      onChange={(e) =>
-                        void pushData.updatePreferences({
-                          upcomingClasses: e.target.checked,
-                        })
-                      }
-                      className="accent-[#00ff66] rounded"
-                    />
-                    <span>{t('notifications.pushPrefClasses')}</span>
-                  </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-[#cbd5e1]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pushData.preferences.approvedAppointments}
+                        onChange={(e) =>
+                          void pushData.updatePreferences({
+                            approvedAppointments: e.target.checked,
+                          })
+                        }
+                        className="accent-[#00ff66] rounded"
+                      />
+                      <span>{t('notifications.pushPrefAppointments')}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pushData.preferences.upcomingClasses}
+                        onChange={(e) =>
+                          void pushData.updatePreferences({
+                            upcomingClasses: e.target.checked,
+                          })
+                        }
+                        className="accent-[#00ff66] rounded"
+                      />
+                      <span>{t('notifications.pushPrefClasses')}</span>
+                    </label>
+                  </div>
+
+                  {pushData.sendTestNotification && (
+                    <button
+                      type="button"
+                      disabled={pushData.testingServerPush}
+                      onClick={async () => {
+                        const result = await pushData.sendTestNotification!(
+                          'Akın Fitness Test Bildirimi',
+                          'Sunucu taraflı anlık bildirim bağlantınız aktif ve çalışıyor.'
+                        );
+                        if (result.ok && result.mode === 'server') {
+                          notifyToast.success(
+                            `Sunucu push testi gönderildi (${result.sentCount ?? 1} cihaz).`
+                          );
+                        } else if (result.ok && result.mode === 'local') {
+                          notifyToast.info(
+                            'Yerel test bildirimi gösterildi. Gerçek sunucu push için sunucu VAPID/FCM anahtarlarını tanımlayın.'
+                          );
+                        } else {
+                          notifyToast.error(
+                            result.reason || 'Test bildirimi gönderilemedi.'
+                          );
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px] font-semibold text-[#e2e8f0] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3 h-3 text-[#00ff66]" />
+                      <span>
+                        {pushData.testingServerPush ? 'Gönderiliyor...' : 'Test Push'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

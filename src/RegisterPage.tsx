@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -7,7 +7,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, Gift } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { auth, db } from './firebase';
 import KvkkPolicyModal from './components/legal/KvkkPolicyModal';
@@ -16,6 +16,13 @@ import {
   type RegisterFormValues,
 } from '../shared/schemas/workoutSchemas';
 import { isVerifiedBootstrapAdminEmail } from '../shared/auth/bootstrapAdmin';
+import { normalizePromoCode } from '../shared/pricing/membershipPricing';
+import {
+  getPendingReferralCode,
+  lookupReferralCode,
+  registerReferralOnSignup,
+  savePendingReferralCode,
+} from './services/referralService';
 
 interface RegisterPageProps {
   onSuccess: () => void;
@@ -34,6 +41,49 @@ export default function RegisterPage({
   const [showPassword, setShowPassword] = useState(false);
   const [showKvkkSummary, setShowKvkkSummary] = useState(false);
   const [generalError, setGeneralError] = useState('');
+  const [referralCodeInput, setReferralCodeInput] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const fromUrl = normalizePromoCode(
+        new URLSearchParams(window.location.search).get('ref') || ''
+      );
+      if (fromUrl) {
+        savePendingReferralCode(fromUrl);
+        return fromUrl;
+      }
+    }
+    return getPendingReferralCode();
+  });
+  const [referralNotice, setReferralNotice] = useState<{
+    valid: boolean;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const clean = normalizePromoCode(referralCodeInput);
+    if (!clean || clean.length < 4) {
+      setReferralNotice(null);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void lookupReferralCode(clean).then((res) => {
+        if (!active) return;
+        if (res.ok) {
+          savePendingReferralCode(res.referral.code);
+          setReferralNotice({
+            valid: true,
+            message: `${res.referral.ownerName} daveti aktif: İlk üyeliğinde %${res.referral.friendDiscountPct} indirim + ${res.referral.rewardDays} gün hediye!`,
+          });
+        } else {
+          setReferralNotice({ valid: false, message: res.error });
+        }
+      });
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [referralCodeInput]);
 
   const {
     register,
@@ -98,6 +148,15 @@ export default function RegisterPage({
           ]);
         } catch (dbErr) {
           console.warn('Initial user profile sync deferred:', dbErr);
+        }
+
+        const cleanRef = normalizePromoCode(referralCodeInput);
+        if (cleanRef && cleanRef.length >= 4) {
+          void registerReferralOnSignup({
+            inviteeUid: uid,
+            inviteeName: safeName,
+            rawCode: cleanRef,
+          });
         }
       }
       onSuccess();
@@ -238,6 +297,35 @@ export default function RegisterPage({
               {errors.password?.message && (
                 <p className="mt-1.5 text-xs font-medium text-amber-400" role="alert">
                   {errors.password.message}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="register-referral"
+                className="block text-xs font-medium text-[#e2e8f0] mb-2 inline-flex items-center gap-1.5"
+              >
+                <Gift className="w-3.5 h-3.5 text-[#00ff66]" />
+                <span>Arkadaş Davet Kodu (Opsiyonel)</span>
+              </label>
+              <input
+                id="register-referral"
+                data-testid="register-referral-input"
+                type="text"
+                maxLength={32}
+                value={referralCodeInput}
+                onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
+                placeholder="Örn: AKIN-4821A"
+                className="w-full px-4 py-2.5 rounded-lg bg-[#121416] border border-white/[0.1] text-[#e2e8f0] placeholder-[#94a3b8]/50 font-mono text-sm focus:outline-none focus:border-[#00ff66]"
+              />
+              {referralNotice && (
+                <p
+                  className={`mt-1.5 text-xs font-medium ${
+                    referralNotice.valid ? 'text-[#00ff66]' : 'text-amber-300'
+                  }`}
+                >
+                  {referralNotice.message}
                 </p>
               )}
             </div>

@@ -341,7 +341,7 @@ export function resolveTrainingAppointmentUtc(
   return zonedDateTimeToUtc(apt.appointmentDate, apt.appointmentTime, tz);
 }
 
-export function buildTrainingAppointmentIcs(
+export function buildTrainingAppointmentVEvent(
   apt: TrainingAppointmentDoc,
   now: Date = new Date()
 ): string | null {
@@ -352,14 +352,16 @@ export function buildTrainingAppointmentIcs(
 
   const description = [
     `Antrenör: ${apt.trainerName}`,
+    `Üye: ${apt.memberName}`,
     `Odak: ${apt.focusArea}`,
     `Süre: ${apt.durationMin} dk`,
+    `Durum: ${apt.status}`,
     apt.notes ? `Not: ${apt.notes}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 
-  const event = buildVEventBlock({
+  return buildVEventBlock({
     uid: `pt-${apt.id}@akinfitness.local`,
     startUtc,
     endUtc,
@@ -370,8 +372,92 @@ export function buildTrainingAppointmentIcs(
     alarmDescription: `${apt.trainerName} ile ${apt.focusArea} seansınız 1 saat sonra başlıyor.`,
     dtStamp: now,
   });
+}
 
+export function buildTrainingAppointmentIcs(
+  apt: TrainingAppointmentDoc,
+  now: Date = new Date()
+): string | null {
+  const event = buildTrainingAppointmentVEvent(apt, now);
+  if (!event) return null;
   return wrapVCalendar([event], '1:1 Antrenman Randevum');
+}
+
+export function buildTrainingAppointmentsScheduleIcs(
+  appointments: TrainingAppointmentDoc[],
+  calName: string = 'Akın Fitness 1:1 Antrenman Takvimi',
+  now: Date = new Date()
+): string | null {
+  const events = appointments
+    .filter((apt) => apt.status !== 'iptal edildi')
+    .map((apt) => buildTrainingAppointmentVEvent(apt, now))
+    .filter((v): v is string => Boolean(v));
+  if (events.length === 0) return null;
+  return wrapVCalendar(events, calName);
+}
+
+export function buildGoogleCalendarUrlForTraining(
+  apt: TrainingAppointmentDoc
+): string | null {
+  const startUtc = resolveTrainingAppointmentUtc(apt);
+  if (!startUtc) return null;
+  const durationMs = Math.max(15, Number(apt.durationMin) || 60) * 60_000;
+  const endUtc = new Date(startUtc.getTime() + durationMs);
+
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `1:1 Antrenman: ${apt.focusArea} · Akın Fitness`,
+    dates: `${formatIcsUtcTimestamp(startUtc)}/${formatIcsUtcTimestamp(endUtc)}`,
+    details: [
+      `Antrenör: ${apt.trainerName}`,
+      `Üye: ${apt.memberName}`,
+      `Odak: ${apt.focusArea}`,
+      apt.notes ? `Not: ${apt.notes}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    location: 'Akın Fitness Salonu · Kişisel Antrenman Alanı',
+    ctz: apt.timezone || 'Europe/Istanbul',
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+export function buildOutlookCalendarUrlForTraining(
+  apt: TrainingAppointmentDoc
+): string | null {
+  const startUtc = resolveTrainingAppointmentUtc(apt);
+  if (!startUtc) return null;
+  const durationMs = Math.max(15, Number(apt.durationMin) || 60) * 60_000;
+  const endUtc = new Date(startUtc.getTime() + durationMs);
+
+  const params = new URLSearchParams({
+    subject: `1:1 Antrenman: ${apt.focusArea} · Akın Fitness`,
+    startdt: startUtc.toISOString(),
+    enddt: endUtc.toISOString(),
+    body: `Antrenör: ${apt.trainerName} | Odak: ${apt.focusArea}${
+      apt.notes ? ` | Not: ${apt.notes}` : ''
+    }`,
+    location: 'Akın Fitness Salonu · Kişisel Antrenman Alanı',
+  });
+  return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
+}
+
+export function buildGoogleCalendarUrlForClass(
+  cls: GroupClassDoc,
+  now: Date = new Date()
+): string | null {
+  const occ = resolveNextGroupClassOccurrence(cls, now);
+  if (!occ) return null;
+
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `${cls.title} · Akın Fitness`,
+    dates: `${formatIcsUtcTimestamp(occ.startUtc)}/${formatIcsUtcTimestamp(occ.endUtc)}`,
+    details: `Eğitmen: ${cls.instructorName}\nKategori: ${cls.category} (${cls.level})\nSüre: ${cls.durationMin} dk`,
+    location: `Akın Fitness Salonu — ${cls.studioRoom}`,
+    ctz: 'Europe/Istanbul',
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
 export function sanitizeIcsFilename(raw: string): string {

@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  ExternalLink,
   MessageSquare,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +18,10 @@ import type {
 import { formatTurkishDate } from '../../../utils/membershipHelpers';
 import { SUPPORTED_TIMEZONES } from '../../../services/appointmentCalendarService';
 import {
+  buildGoogleCalendarUrlForTraining,
+  buildOutlookCalendarUrlForTraining,
   buildTrainingAppointmentIcs,
+  buildTrainingAppointmentsScheduleIcs,
   downloadIcsFile,
   sanitizeIcsFilename,
 } from '../../../utils/icsCalendar';
@@ -171,16 +175,36 @@ export default function CoachingFeedbackAndAppointments({
       </div>
 
       <div className="bg-[#1a1d20] border border-white/[0.08] rounded-xl p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[#e2e8f0] inline-flex items-center gap-2">
             <Calendar className="w-4 h-4 text-[#00ff66]" />
             <span>{t('workouts.coaching.appointmentsTitle')}</span>
           </h3>
-          <span className="text-xs text-[#94a3b8] tabular-nums">
-            {t('workouts.coaching.sessionsCount', {
-              count: appointments.length,
-            })}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-[#94a3b8] tabular-nums">
+              {t('workouts.coaching.sessionsCount', {
+                count: appointments.length,
+              })}
+            </span>
+            {appointments.some((a) => a.status !== 'iptal edildi') && (
+              <button
+                type="button"
+                onClick={() => {
+                  const ics = buildTrainingAppointmentsScheduleIcs(appointments);
+                  if (!ics) return;
+                  downloadIcsFile(
+                    sanitizeIcsFilename('akin-fitness-1v1-randevularim'),
+                    ics
+                  );
+                  notifyToast.success(t('calendar.icsScheduleDownloaded'));
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#121416] border border-cyan-400/35 text-[11px] font-semibold text-cyan-300 hover:border-cyan-300 transition-colors inline-flex items-center gap-1 cursor-pointer"
+              >
+                <CalendarPlus className="w-3.5 h-3.5" />
+                <span>Tümünü Aktar (.ics)</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {appointments.length === 0 ? (
@@ -260,26 +284,54 @@ export default function CoachingFeedbackAndAppointments({
 
                     {(canCancel || apt.status === 'onaylandı') && (
                       <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
-                        {apt.status === 'onaylandı' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const ics = buildTrainingAppointmentIcs(apt);
-                              if (!ics) return;
-                              downloadIcsFile(
-                                sanitizeIcsFilename(
-                                  `akin-fitness-1v1-${apt.appointmentDate}`
-                                ),
-                                ics
-                              );
-                              notifyToast.success(t('calendar.icsDownloaded'));
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-cyan-400/35 text-[11px] font-semibold text-cyan-300 hover:border-cyan-300 transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          >
-                            <CalendarPlus className="w-3.5 h-3.5" />
-                            <span>{t('calendar.addToCalendarBtn')}</span>
-                          </button>
-                        )}
+                        {apt.status !== 'iptal edildi' && (() => {
+                          const gUrl = buildGoogleCalendarUrlForTraining(apt);
+                          const oUrl = buildOutlookCalendarUrlForTraining(apt);
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const ics = buildTrainingAppointmentIcs(apt);
+                                  if (!ics) return;
+                                  downloadIcsFile(
+                                    sanitizeIcsFilename(
+                                      `akin-fitness-1v1-${apt.appointmentDate}`
+                                    ),
+                                    ics
+                                  );
+                                  notifyToast.success(t('calendar.icsDownloaded'));
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-cyan-400/35 text-[11px] font-semibold text-cyan-300 hover:border-cyan-300 transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                              >
+                                <CalendarPlus className="w-3.5 h-3.5" />
+                                <span>.ics</span>
+                              </button>
+                              {gUrl && (
+                                <a
+                                  href={gUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-white/[0.1] text-[11px] font-semibold text-[#cbd5e1] hover:border-[#00ff66]/50 hover:text-[#00ff66] transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <span>Google</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                              {oUrl && (
+                                <a
+                                  href={oUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-white/[0.1] text-[11px] font-semibold text-[#cbd5e1] hover:border-white/30 transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <span>Outlook</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </>
+                          );
+                        })()}
                         {canCancel && onRescheduleAppointment && (
                           <button
                             type="button"

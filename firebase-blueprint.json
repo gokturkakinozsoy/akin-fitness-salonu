@@ -777,6 +777,23 @@
           "type": "string",
           "maxLength": 100
         },
+        "autoRenew": { "type": "boolean" },
+        "subscriptionProvider": { "type": "string", "enum": ["stripe", "iyzico"] },
+        "providerSubscriptionId": { "type": "string", "maxLength": 128 },
+        "billingStatus": {
+          "type": "string",
+          "enum": ["aktif", "yenileme_yaklasiyor", "odeme_basarisiz", "iptal_edildi"]
+        },
+        "installmentCount": { "type": "number" },
+        "pricingTier": { "type": "string", "enum": ["standart", "ogrenci", "kurumsal"] },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "referralCodeUsed": { "type": "string", "maxLength": 32 },
+        "failedPaymentCount": { "type": "number" },
+        "lastPaymentFailureReason": { "type": "string", "maxLength": 240 },
+        "lastPaymentFailureAt": { "type": "string", "maxLength": 10 },
+        "nextBillingDate": { "type": "string", "maxLength": 10 },
+        "renewalGraceUntil": { "type": "string", "maxLength": 10 },
+        "referralBonusDaysEarned": { "type": "number" },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -790,7 +807,7 @@
     },
     "MembershipPayment": {
       "title": "MembershipPayment",
-      "description": "Üyelik satın alma ve yenileme işlemlerine ait ödeme geçmişi kaydı.",
+      "description": "Üyelik satın alma, yenileme, abonelik taksit ve e-arşiv fatura ödeme geçmişi kaydı.",
       "type": "object",
       "properties": {
         "userId": {
@@ -818,6 +835,15 @@
         "amountTry": {
           "type": "number"
         },
+        "originalAmountTry": { "type": "number" },
+        "discountAmountTry": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "pricingTier": { "type": "string", "enum": ["standart", "ogrenci", "kurumsal"] },
+        "referralCodeUsed": { "type": "string", "maxLength": 32 },
+        "installmentCount": { "type": "number" },
+        "monthlyInstallmentTry": { "type": "number" },
+        "autoRenew": { "type": "boolean" },
+        "providerSubscriptionId": { "type": "string", "maxLength": 128 },
         "paymentMethod": {
           "type": "string",
           "enum": ["Kredi / Banka Kartı", "Havale / EFT", "Salon Veznesi"]
@@ -840,7 +866,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["ödendi", "beklemede", "gecikmiş"]
+          "enum": ["ödendi", "beklemede", "gecikmiş", "başarısız"]
         },
         "dueDate": {
           "type": "string",
@@ -874,6 +900,13 @@
           "maxLength": 4,
           "pattern": "^[0-9]{4}$"
         },
+        "failureReason": { "type": "string", "maxLength": 240 },
+        "retryCount": { "type": "number" },
+        "eArchiveInvoiceNo": { "type": "string", "maxLength": 32 },
+        "eArchiveEttn": { "type": "string", "maxLength": 64 },
+        "billingTaxId": { "type": "string", "maxLength": 11 },
+        "billingTitle": { "type": "string", "maxLength": 120 },
+        "billingTaxOffice": { "type": "string", "maxLength": 80 },
         "cardBrand": {
           "type": "string",
           "maxLength": 30
@@ -1246,12 +1279,17 @@
           "enum": [
             "workout_reminder",
             "membership_expiry",
+            "renewal_reminder",
+            "payment_failed",
+            "referral_reward",
             "new_program",
             "program_approved",
             "appointment_status",
             "inactivity_reminder",
             "dues_reminder",
-            "class_booking"
+            "class_booking",
+            "class_waitlist",
+            "trainer_message"
           ]
         },
         "title": {
@@ -1321,6 +1359,31 @@
         "waterTargetMl": {
           "type": "number",
           "description": "Günlük su tüketim hedefi (ml)."
+        },
+        "dietaryTags": {
+          "type": "array",
+          "description": "Aktif diyet ve alerji filtre etiketleri (vegan, glutensiz vb.)."
+        },
+        "allergyNotes": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Kullanıcının kaçındığı besin ve alerjen notu."
+        },
+        "waterReminderEnabled": {
+          "type": "boolean",
+          "description": "Tarayıcı/uygulama içi su içme hatırlatıcısı aktiflik durumu."
+        },
+        "waterReminderIntervalMin": {
+          "type": "number",
+          "description": "Su hatırlatma aralığı (dakika, 30-240)."
+        },
+        "waterReminderStartHour": {
+          "type": "number",
+          "description": "Su hatırlatıcı başlangıç saati (05-12)."
+        },
+        "waterReminderEndHour": {
+          "type": "number",
+          "description": "Su hatırlatıcı bitiş saati (17-23)."
         },
         "updatedAt": {
           "type": "string",
@@ -1485,16 +1548,41 @@
     },
     "GymOccupancy": {
       "title": "GymOccupancy",
-      "description": "Salon anlık doluluk göstergesi (aktif içerideki kişi sayısı ve kapasite).",
+      "description": "QR giriş/çıkışlardan beslenen salon anlık doluluk, saatlik yoğunluk ve kapasite göstergesi.",
       "type": "object",
       "properties": {
         "currentCount": { "type": "number" },
         "maxCapacity": { "type": "number" },
+        "todayDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "todayQrCheckIns": { "type": "number" },
+        "activeQrSessions": { "type": "number" },
+        "hourlyCounts": { "type": "object", "description": "Saatlik (06-23) QR giriş dağılımı haritası." },
+        "lastQrEventAt": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "sourceMode": { "type": "string", "enum": ["qr_live", "manual"] },
         "peakHoursNote": { "type": "string", "maxLength": 160 },
         "updatedBy": { "type": "string", "maxLength": 100 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["currentCount", "maxCapacity", "updatedAt"]
+    },
+    "AiCoachMessage": {
+      "title": "AiCoachMessage",
+      "description": "Üyenin AI Koç ile yaptığı haftalık özet, beslenme önerisi ve uyku/enerji bazlı plan hafifletme sohbet geçmişi.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "intent": { "type": "string", "enum": ["chat", "weekly_summary", "what_to_eat", "deload_plan"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2500 },
+        "highlights": { "type": "array", "description": "Öne çıkan özet maddeleri (en fazla 6)." },
+        "mealIdeas": { "type": "array", "description": "Tek tıkla eklenebilir öğün önerileri (en fazla 4)." },
+        "deloadProposal": { "type": "object", "description": "Uyku/enerji durumuna göre hafifletilmiş antrenman planı önerisi." },
+        "readinessScore": { "type": "number" },
+        "readinessAdvice": { "type": "string", "maxLength": 500 },
+        "disclaimer": { "type": "string", "maxLength": 360 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "intent", "text", "createdAt"]
     },
     "GroupClass": {
       "title": "GroupClass",
@@ -1513,6 +1601,7 @@
         "level": { "type": "string", "enum": ["Başlangıç", "Orta", "İleri"] },
         "capacity": { "type": "number" },
         "enrolledCount": { "type": "number" },
+        "waitlistCount": { "type": "number" },
         "isActive": { "type": "boolean" },
         "description": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -1534,6 +1623,23 @@
         "checkedInAt": { "type": "string", "format": "date-time" }
       },
       "required": ["classId", "classTitle", "userId", "memberName", "status", "bookedAt"]
+    },
+    "ClassWaitlist": {
+      "title": "ClassWaitlist",
+      "description": "Kontenjanı dolu grup dersi için FIFO yedek listesi sıra kaydı ve kontenjan açılma durumu.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classTitle": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["bekliyor", "kontenjan_açıldı", "terfi_edildi"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "notifiedAt": { "type": "string", "format": "date-time" },
+        "promotedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classId", "classTitle", "userId", "memberName", "status", "joinedAt", "updatedAt"]
     },
     "TrainerProgressNote": {
       "title": "TrainerProgressNote",
@@ -1646,13 +1752,16 @@
             "trainer_assign",
             "membership_update",
             "package_update",
+            "coupon_create",
+            "coupon_update",
+            "dunning_trigger",
             "backup_create",
             "csv_import"
           ]
         },
         "targetType": {
           "type": "string",
-          "enum": ["routine", "report", "appointment", "user", "membership", "package", "groupClass", "backup"]
+          "enum": ["routine", "report", "appointment", "user", "membership", "package", "coupon", "referral", "groupClass", "backup"]
         },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 200 },
         "targetTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
@@ -1723,13 +1832,18 @@
     },
     "PushSubscription": {
       "title": "PushSubscription",
-      "description": "Üyenin Web Push (FCM veya tarayıcı bildirimi) cihaz aboneliği ve 1 saat kala hatırlatma tercihleri.",
+      "description": "Üyenin Web Push (RFC 8291 VAPID / Safari APNs / FCM) cihaz aboneliği ve bildirim tercihleri.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "deviceId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "channelMode": { "type": "string", "enum": ["fcm", "browser"] },
+        "channelMode": { "type": "string", "enum": ["webpush", "fcm", "apns", "browser"] },
         "fcmToken": { "type": "string", "minLength": 10, "maxLength": 512 },
+        "endpoint": { "type": "string", "minLength": 16, "maxLength": 1024 },
+        "p256dh": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "auth": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "apnsToken": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "platform": { "type": "string", "maxLength": 32 },
         "enabled": { "type": "boolean" },
         "approvedAppointments": { "type": "boolean" },
         "upcomingClasses": { "type": "boolean" },
@@ -1738,6 +1852,358 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "deviceId", "channelMode", "enabled", "approvedAppointments", "upcomingClasses", "minutesBefore", "updatedAt"]
+    },
+    "PromoCoupon": {
+      "title": "PromoCoupon",
+      "description": "Yönetici panelinden oluşturulan indirim kuponu, ilk ay kampanyası, öğrenci/kurumsal kodu veya hediye çeki.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 260 },
+        "kind": { "type": "string", "enum": ["yuzde", "sabit_tutar", "ilk_ay", "hediye_ceki", "ogrenci", "kurumsal"] },
+        "discountPct": { "type": "number" },
+        "discountTry": { "type": "number" },
+        "minAmountTry": { "type": "number" },
+        "applicablePackages": { "type": "array", "items": { "type": "string", "enum": ["monthly", "quarterly", "semiannual", "yearly"] } },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "validFrom": { "type": "string", "maxLength": 10 },
+        "validUntil": { "type": "string", "maxLength": 10 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "title", "description", "kind", "usedCount", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Üyeye özel arkadaşını getir davet kodu ve toplam dönüşüm sayaçları.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rewardDays": { "type": "number" },
+        "friendDiscountPct": { "type": "number" },
+        "totalInvites": { "type": "number" },
+        "completedRewards": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerId", "ownerName", "rewardDays", "friendDiscountPct", "totalInvites", "completedRewards", "isActive", "createdAt", "updatedAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Davet linkiyle kayıt olan üyenin referans eşleşmesi ve çift taraflı ödül durumu.",
+      "type": "object",
+      "properties": {
+        "inviteeUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteeName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "referrerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referrerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["kayıt_oldu", "ödül_verildi"] },
+        "referrerRewardDays": { "type": "number" },
+        "friendDiscountPct": { "type": "number" },
+        "rewardAppliedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteeUid", "inviteeName", "referrerUid", "referrerName", "referralCode", "status", "referrerRewardDays", "friendDiscountPct", "createdAt", "updatedAt"]
+    },
+    "CoachingThread": {
+      "title": "CoachingThread",
+      "description": "Atanan antrenör ile üye arasındaki gerçek zamanlı sohbet kanalı özeti ve okunmamış sayaçları.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "trainerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "lastMessageText": { "type": "string", "maxLength": 300 },
+        "lastSenderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastSenderRole": { "type": "string", "enum": ["kullanici", "antrenor", "yonetici"] },
+        "unreadByMember": { "type": "number" },
+        "unreadByTrainer": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "memberName", "trainerId", "trainerName", "lastMessageText", "lastSenderId", "lastSenderRole", "unreadByMember", "unreadByTrainer", "createdAt", "updatedAt"]
+    },
+    "CoachingMessage": {
+      "title": "CoachingMessage",
+      "description": "Üye ve antrenör sohbet kanalındaki gerçek zamanlı metin veya takvim senkronizasyonlu randevu mesajı.",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["kullanici", "antrenor", "yonetici"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "messageType": { "type": "string", "enum": ["text", "appointment_sync"] },
+        "relatedAppointmentId": { "type": "string", "maxLength": 128 },
+        "appointmentSnapshot": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadId", "memberId", "trainerId", "senderId", "senderName", "senderRole", "text", "messageType", "createdAt"]
+    },
+    "BodyMeasurement": {
+      "title": "BodyMeasurement",
+      "description": "InBody/Tanita cihaz aktarımı, sonuç kağıdı taraması veya manuel vücut kompozisyonu ölçümü.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "measuredDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "source": { "type": "string", "enum": ["inbody_photo", "inbody_csv", "tanita_csv", "smart_scale", "manual"] },
+        "deviceModel": { "type": "string", "maxLength": 80 },
+        "weightKg": { "type": "number" },
+        "bodyFatPct": { "type": "number" },
+        "skeletalMuscleKg": { "type": "number" },
+        "bodyWaterPct": { "type": "number" },
+        "visceralFatLevel": { "type": "number" },
+        "bmrKcal": { "type": "number" },
+        "bmi": { "type": "number" },
+        "inbodyScore": { "type": "number" },
+        "waistCm": { "type": "number" },
+        "hipCm": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "measuredDate", "source", "weightKg", "createdAt"]
+    },
+    "ProgressPhoto": {
+      "title": "ProgressPhoto",
+      "description": "Fotoğraflı gelişim karşılaştırması için yalnızca tarih, poz ve ölçüm meta verisi (görsel cihazda yerel saklanır).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "takenDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "pose": { "type": "string", "enum": ["Ön", "Yan", "Arka"] },
+        "localPhotoKey": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "weightKg": { "type": "number" },
+        "bodyFatPct": { "type": "number" },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "takenDate", "pose", "localPhotoKey", "createdAt"]
+    },
+    "HealthActivityLog": {
+      "title": "HealthActivityLog",
+      "description": "Apple HealthKit, Google Fit, Health Connect veya manuel kaynaklı günlük adım ve uyku kaydı.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "source": { "type": "string", "enum": ["apple_health", "google_fit", "health_connect", "manual"] },
+        "steps": { "type": "number" },
+        "sleepHours": { "type": "number" },
+        "sleepQuality": { "type": "number" },
+        "activeCalories": { "type": "number" },
+        "restingHeartRate": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "source", "steps", "updatedAt"]
+    },
+    "StaffShift": {
+      "title": "StaffShift",
+      "description": "Antrenör ve salon personeli vardiya ve çalışma saati kaydı.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "maxLength": 100 },
+        "staffRole": { "type": "string", "enum": ["antrenor", "resepsiyon", "temizlik", "yonetici"] },
+        "shiftDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "endTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "shiftType": { "type": "string", "enum": ["sabah", "ogle", "aksam", "tam_gun", "pt_ozel"] },
+        "zone": { "type": "string", "maxLength": 80 },
+        "durationHours": { "type": "number" },
+        "status": { "type": "string", "enum": ["planlandı", "tamamlandı", "iptal"] },
+        "notes": { "type": "string", "maxLength": 240 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "staffName", "staffRole", "shiftDate", "startTime", "endTime", "shiftType", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StaffLeave": {
+      "title": "StaffLeave",
+      "description": "Personel ve antrenör izin talepleri ve onay durumu.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "maxLength": 100 },
+        "staffRole": { "type": "string", "enum": ["antrenor", "resepsiyon", "temizlik", "yonetici"] },
+        "leaveType": { "type": "string", "enum": ["yıllık", "hastalık", "mazeret", "ücretsiz"] },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dayCount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["beklemede", "onaylandı", "reddedildi"] },
+        "reviewedBy": { "type": "string", "maxLength": 100 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "staffName", "staffRole", "leaveType", "startDate", "endDate", "dayCount", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "StaffPayrollRecord": {
+      "title": "StaffPayrollRecord",
+      "description": "Aylık personel maaş, vardiya ücreti, PT seans primi ve kesinti bordrosu.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "maxLength": 100 },
+        "staffRole": { "type": "string", "enum": ["antrenor", "resepsiyon", "temizlik", "yonetici"] },
+        "periodMonth": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "baseSalaryTry": { "type": "number" },
+        "workedHours": { "type": "number" },
+        "hourlyRateTry": { "type": "number" },
+        "ptSessionsCount": { "type": "number" },
+        "ptCommissionPerSessionTry": { "type": "number" },
+        "salesBonusTry": { "type": "number" },
+        "deductionsTry": { "type": "number" },
+        "netTotalTry": { "type": "number" },
+        "status": { "type": "string", "enum": ["taslak", "onaylandı", "ödendi"] },
+        "notes": { "type": "string", "maxLength": 240 },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "staffName", "staffRole", "periodMonth", "baseSalaryTry", "workedHours", "hourlyRateTry", "ptSessionsCount", "ptCommissionPerSessionTry", "salesBonusTry", "deductionsTry", "netTotalTry", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Supplement, içecek, havlu, kilit ve salon aksesuarı stok kalemi.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["supplement", "icecek", "havlu", "kilit_anahtar", "aksesuar"] },
+        "brand": { "type": "string", "maxLength": 80 },
+        "unit": { "type": "string", "enum": ["adet", "kutu", "sise", "paket"] },
+        "stockQty": { "type": "number" },
+        "minStockAlert": { "type": "number" },
+        "unitCostTry": { "type": "number" },
+        "salePriceTry": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "updatedBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sku", "name", "category", "unit", "stockQty", "minStockAlert", "unitCostTry", "salePriceTry", "isActive", "createdAt", "updatedAt"]
+    },
+    "LockerRental": {
+      "title": "LockerRental",
+      "description": "Soyunma dolabı, kilit depozitosu ve havlu zimmet takip kaydı.",
+      "type": "object",
+      "properties": {
+        "lockerNumber": { "type": "string", "maxLength": 20 },
+        "zone": { "type": "string", "enum": ["Erkek Soyunma", "Kadın Soyunma", "VIP Dolap"] },
+        "status": { "type": "string", "enum": ["müsait", "kullanımda", "bakımda"] },
+        "memberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "towelIssued": { "type": "boolean" },
+        "keyDepositTry": { "type": "number" },
+        "assignedAt": { "type": "string", "format": "date-time" },
+        "returnedAt": { "type": "string", "format": "date-time" },
+        "notes": { "type": "string", "maxLength": 200 },
+        "updatedBy": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lockerNumber", "zone", "status", "towelIssued", "keyDepositTry", "updatedAt"]
+    },
+    "InventorySale": {
+      "title": "InventorySale",
+      "description": "Salon içi supplement, içecek ve aksesuar kasa satış hareketi (değiştirilemez defter).",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["supplement", "icecek", "havlu", "kilit_anahtar", "aksesuar"] },
+        "quantity": { "type": "number" },
+        "unitPriceTry": { "type": "number" },
+        "totalAmountTry": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["nakit", "kart", "havale", "uyelik_bakiyesi"] },
+        "memberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "soldBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "soldByName": { "type": "string", "maxLength": 100 },
+        "saleDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "notes": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "itemName", "category", "quantity", "unitPriceTry", "totalAmountTry", "paymentMethod", "soldBy", "soldByName", "saleDate", "createdAt"]
+    },
+    "ChurnAlert": {
+      "title": "ChurnAlert",
+      "description": "14 gün ve üzeri salona gelmeyen üyelerin otomatik churn risk işaretleme, yenileme olasılığı ve kampanya takip kaydı.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "daysInactive": { "type": "number" },
+        "autoFlagged14d": { "type": "boolean" },
+        "riskLevel": { "type": "string", "enum": ["dusuk", "orta", "yuksek", "kritik"] },
+        "renewalProbability": { "type": "number" },
+        "status": { "type": "string", "enum": ["otomatik_isaretlendi", "kampanya_gonderildi", "takipte", "geri_kazanildi"] },
+        "recommendedCampaign": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "assignedCouponCode": { "type": "string", "maxLength": 32 },
+        "lastActionNote": { "type": "string", "maxLength": 300 },
+        "lastCampaignSentAt": { "type": "string", "format": "date-time" },
+        "flaggedBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "flaggedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "memberName", "daysInactive", "autoFlagged14d", "riskLevel", "renewalProbability", "status", "recommendedCampaign", "flaggedBy", "flaggedAt", "updatedAt"]
+    },
+    "NpsSurvey": {
+      "title": "NpsSurvey",
+      "description": "Üyenin antrenman sonrası gönderdiği kısa memnuniyet puanlaması ve 0-10 NPS anket yanıtı.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "npsScore": { "type": "number" },
+        "npsSegment": { "type": "string", "enum": ["promoter", "passive", "detractor"] },
+        "workoutRating": { "type": "number" },
+        "workoutTitle": { "type": "string", "maxLength": 120 },
+        "workoutCategory": { "type": "string", "enum": ["Isınma", "Kardiyo", "Kuvvet", "Esneklik"] },
+        "tags": { "type": "array", "description": "Seçilen deneyim etiketleri (maks. 4)." },
+        "comment": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberName", "npsScore", "npsSegment", "workoutRating", "createdAt"]
+    },
+    "FeedbackTicket": {
+      "title": "FeedbackTicket",
+      "description": "Üyelerin salon şikâyet, öneri, arıza veya teşekkür bildirimleri ile yönetici yanıt kayıtları.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "isAnonymous": { "type": "boolean" },
+        "type": { "type": "string", "enum": ["sikayet", "oneri", "tesekkur", "ekipman_ariza", "hijyen"] },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "priority": { "type": "string", "enum": ["dusuk", "orta", "yuksek"] },
+        "status": { "type": "string", "enum": ["yeni", "inceleniyor", "yanitlandi", "cozuldu"] },
+        "adminReply": { "type": "string", "maxLength": 800 },
+        "repliedBy": { "type": "string", "maxLength": 100 },
+        "repliedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberName", "isAnonymous", "type", "subject", "message", "priority", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1813,6 +2279,22 @@
       "schema": { "$ref": "#/entities/PushSubscription" },
       "description": "Üyenin Web Push (FCM) cihaz token ve randevu/ders hatırlatma tercihleri."
     },
+    "/users/{userId}/aiCoachMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/AiCoachMessage" },
+      "description": "Üyenin kişiselleştirilmiş AI Koç sohbet, beslenme önerisi ve plan hafifletme geçmişi."
+    },
+    "/users/{userId}/bodyMeasurements/{measurementId}": {
+      "schema": { "$ref": "#/entities/BodyMeasurement" },
+      "description": "InBody/Tanita cihazından aktarılan veya taranan ayrıntılı vücut kompozisyonu ölçümleri."
+    },
+    "/users/{userId}/progressPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/ProgressPhoto" },
+      "description": "Üyeye özel fotoğraflı gelişim karşılaştırması tarih/poz meta verileri."
+    },
+    "/users/{userId}/healthActivityLogs/{dateStr}": {
+      "schema": { "$ref": "#/entities/HealthActivityLog" },
+      "description": "Apple HealthKit / Google Fit kaynaklı günlük adım, uyku ve aktif kalori kayıtları."
+    },
     "/membershipPackages/{packageId}": {
       "schema": { "$ref": "#/entities/MembershipPackage" },
       "description": "Yönetici tarafından fiyatları belirlenen aylık, 3 aylık, 6 aylık ve yıllık üyelik paketleri."
@@ -1836,6 +2318,10 @@
     "/groupClasses/{classId}/bookings/{userId}": {
       "schema": { "$ref": "#/entities/ClassBooking" },
       "description": "Üyelerin grup dersi kayıt ve katılım belgeleri."
+    },
+    "/groupClasses/{classId}/waitlist/{userId}": {
+      "schema": { "$ref": "#/entities/ClassWaitlist" },
+      "description": "Dolu grup dersleri için FIFO yedek listesi sıra belgeleri."
     },
     "/workoutPlans/{planId}": {
       "schema": { "$ref": "#/entities/WorkoutPlan" },
@@ -1896,6 +2382,62 @@
     "/monthlyChallenges/{challengeId}/participants/{userId}/cheers/{senderId}": {
       "schema": { "$ref": "#/entities/ChallengeCheer" },
       "description": "Mikro topluluk katılımcılarına gönderilen tekil destek/alkış kayıtları."
+    },
+    "/promoCoupons/{couponCode}": {
+      "schema": { "$ref": "#/entities/PromoCoupon" },
+      "description": "İndirim kuponları, ilk ay kampanyaları, öğrenci/kurumsal kodları ve hediye çekleri."
+    },
+    "/referralCodes/{referralCode}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Her üyeye özel arkadaşını getir davet kodları."
+    },
+    "/referrals/{inviteeUid}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "Davet linkiyle kayıt olan üyelerin referans eşleşme ve ödül kayıtları."
+    },
+    "/coachingThreads/{memberId}": {
+      "schema": { "$ref": "#/entities/CoachingThread" },
+      "description": "Atanan antrenör ile üye arasındaki gerçek zamanlı sohbet kanalı özeti."
+    },
+    "/coachingThreads/{memberId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CoachingMessage" },
+      "description": "Antrenör ve üye arasındaki gerçek zamanlı sohbet mesajları ve randevu takvim senkronizasyon kartları."
+    },
+    "/staffShifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/StaffShift" },
+      "description": "Antrenör ve salon personeli vardiya çizelgesi ve çalışma saatleri."
+    },
+    "/staffLeaves/{leaveId}": {
+      "schema": { "$ref": "#/entities/StaffLeave" },
+      "description": "Antrenör ve personel izin başvuruları ile onay kayıtları."
+    },
+    "/staffPayrollRecords/{payrollId}": {
+      "schema": { "$ref": "#/entities/StaffPayrollRecord" },
+      "description": "Aylık personel maaş, PT seans primi ve satış primi bordro raporları."
+    },
+    "/inventoryItems/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Supplement, içecek, havlu, kilit ve salon aksesuarı stok kalemleri."
+    },
+    "/lockerRentals/{lockerId}": {
+      "schema": { "$ref": "#/entities/LockerRental" },
+      "description": "Soyunma dolapları, havlu teslimi ve kilit depozito takip kayıtları."
+    },
+    "/inventorySales/{saleId}": {
+      "schema": { "$ref": "#/entities/InventorySale" },
+      "description": "Salon içi ürün ve supplement kasa satış defteri."
+    },
+    "/churnAlerts/{memberId}": {
+      "schema": { "$ref": "#/entities/ChurnAlert" },
+      "description": "14 gün gelmeyen üyeler için otomatik churn risk işareti ve kampanya aksiyon kayıtları."
+    },
+    "/npsSurveys/{surveyId}": {
+      "schema": { "$ref": "#/entities/NpsSurvey" },
+      "description": "Antrenman sonrası kısa puanlama ve 0-10 NPS anket yanıtları."
+    },
+    "/feedbackTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/FeedbackTicket" },
+      "description": "Üye şikâyet, öneri, ekipman arıza ve hijyen bildirim kutusu kayıtları."
     }
   }
 }

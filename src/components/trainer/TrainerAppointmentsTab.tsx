@@ -2,9 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Calendar,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Plus,
   Trash2,
   X,
@@ -19,6 +21,15 @@ import { getTodayDateString } from '../../hooks/useWorkoutLogs';
 import type { SaveTrainingAppointmentInput } from '../../hooks/useTrainerData';
 import { formatTurkishDate } from '../../utils/membershipHelpers';
 import { SUPPORTED_TIMEZONES } from '../../services/appointmentCalendarService';
+import {
+  buildGoogleCalendarUrlForTraining,
+  buildOutlookCalendarUrlForTraining,
+  buildTrainingAppointmentIcs,
+  buildTrainingAppointmentsScheduleIcs,
+  downloadIcsFile,
+  sanitizeIcsFilename,
+} from '../../utils/icsCalendar';
+import { notifyToast } from '../../utils/toast';
 
 interface TrainerAppointmentsTabProps {
   activeAssignments: TrainerAssignmentDoc[];
@@ -336,7 +347,28 @@ export default function TrainerAppointmentsTab({
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {visibleAppointments.some((a) => a.status !== 'iptal edildi') && (
+              <button
+                type="button"
+                onClick={() => {
+                  const ics = buildTrainingAppointmentsScheduleIcs(
+                    visibleAppointments,
+                    'Akın Fitness Antrenör Randevu Takvimi'
+                  );
+                  if (!ics) return;
+                  downloadIcsFile(
+                    sanitizeIcsFilename('akin-fitness-antrenor-randevulari'),
+                    ics
+                  );
+                  notifyToast.success('Tüm randevular takvim (.ics) olarak indirildi.');
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold border bg-[#121416] border-cyan-400/35 text-cyan-300 hover:border-cyan-300 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <CalendarPlus className="w-3.5 h-3.5" />
+                <span>Takvime Aktar (.ics)</span>
+              </button>
+            )}
             {STATUS_FILTERS.map((f) => (
               <button
                 key={f.id}
@@ -439,6 +471,54 @@ export default function TrainerAppointmentsTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 self-start">
+                      {apt.status !== 'iptal edildi' && (() => {
+                        const gUrl = buildGoogleCalendarUrlForTraining(apt);
+                        const oUrl = buildOutlookCalendarUrlForTraining(apt);
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const ics = buildTrainingAppointmentIcs(apt);
+                                if (!ics) return;
+                                downloadIcsFile(
+                                  sanitizeIcsFilename(
+                                    `randevu-${apt.memberName}-${apt.appointmentDate}`
+                                  ),
+                                  ics
+                                );
+                                notifyToast.success('Takvim (.ics) dosyası indirildi.');
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-cyan-400/35 text-cyan-300 text-xs font-semibold hover:border-cyan-300 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <CalendarPlus className="w-3.5 h-3.5" />
+                              <span>.ics</span>
+                            </button>
+                            {gUrl && (
+                              <a
+                                href={gUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-white/[0.1] text-[#cbd5e1] text-xs font-semibold hover:border-[#00ff66]/50 hover:text-[#00ff66] inline-flex items-center gap-1"
+                              >
+                                <span>Google</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                            {oUrl && (
+                              <a
+                                href={oUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-white/[0.1] text-[#cbd5e1] text-xs font-semibold hover:border-white/30 inline-flex items-center gap-1"
+                              >
+                                <span>Outlook</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </>
+                        );
+                      })()}
                       {!isTerminal && apt.status === 'beklemede' && (
                         <button
                           type="button"

@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Barcode,
+  Camera,
   Coffee,
   Moon,
   Plus,
@@ -9,7 +11,11 @@ import {
   Utensils,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { MealLogDoc, MealType } from '../../types/fitness';
+import type {
+  DietaryFilterTag,
+  MealLogDoc,
+  MealType,
+} from '../../types/fitness';
 import type { AddMealLogInput } from '../../hooks/useNutritionData';
 import { formatTurkishDate } from '../../utils/membershipHelpers';
 import {
@@ -19,10 +25,14 @@ import {
 } from '../../utils/nutritionHelpers';
 import { EmptyStateCard } from '../common/StateFeedback';
 import BarcodeScannerModal from './BarcodeScannerModal';
+import MealPhotoEstimatorModal from './MealPhotoEstimatorModal';
 
 interface MealLoggerSectionProps {
+  user?: User | null;
   selectedDate: string;
   dailyMeals: MealLogDoc[];
+  dietaryTags?: DietaryFilterTag[];
+  allergyNotes?: string;
   saving: boolean;
   busyId: string | null;
   onAddMeal: (input: AddMealLogInput) => Promise<boolean>;
@@ -37,8 +47,11 @@ const MEAL_ICON_MAP: Record<MealType, React.ReactNode> = {
 };
 
 export default function MealLoggerSection({
+  user = null,
   selectedDate,
   dailyMeals,
+  dietaryTags = [],
+  allergyNotes = '',
   saving,
   busyId,
   onAddMeal,
@@ -57,6 +70,7 @@ export default function MealLoggerSection({
     'Tümü'
   );
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
 
   const formattedSelectedDate = useMemo(() => {
     if (i18n.language.startsWith('en')) {
@@ -147,15 +161,28 @@ export default function MealLoggerSection({
                 {t('nutrition.addMealSubtitle', { date: formattedSelectedDate })}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setBarcodeModalOpen(true)}
-              data-testid="open-barcode-scanner-btn"
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00ff66]/12 border border-[#00ff66]/35 text-xs font-semibold text-[#00ff66] hover:bg-[#00ff66]/20 transition-colors cursor-pointer shrink-0"
-            >
-              <Barcode className="w-4 h-4" />
-              <span>{t('nutrition.barcode.openScannerBtn')}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => setPhotoModalOpen(true)}
+                  data-testid="open-meal-photo-ai-btn"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00ff66] text-[#121416] text-xs font-semibold hover:bg-[#10b981] transition-colors cursor-pointer shrink-0"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Fotoğraftan AI Kalori</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setBarcodeModalOpen(true)}
+                data-testid="open-barcode-scanner-btn"
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00ff66]/12 border border-[#00ff66]/35 text-xs font-semibold text-[#00ff66] hover:bg-[#00ff66]/20 transition-colors cursor-pointer shrink-0"
+              >
+                <Barcode className="w-4 h-4" />
+                <span>{t('nutrition.barcode.openScannerBtn')}</span>
+              </button>
+            </div>
           </div>
 
           <div>
@@ -442,6 +469,20 @@ export default function MealLoggerSection({
         onSaveMeal={onAddMeal}
         onPrefillForm={handlePrefillFromBarcode}
       />
+
+      {user && (
+        <MealPhotoEstimatorModal
+          isOpen={photoModalOpen}
+          user={user}
+          selectedDate={selectedDate}
+          dietaryTags={dietaryTags}
+          allergyNotes={allergyNotes}
+          saving={saving}
+          onClose={() => setPhotoModalOpen(false)}
+          onSaveMeal={onAddMeal}
+          onPrefillForm={handlePrefillFromBarcode}
+        />
+      )}
     </div>
   );
 }

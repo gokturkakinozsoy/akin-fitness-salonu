@@ -1,19 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  BellRing,
   Calendar,
   CheckCircle2,
+  ListOrdered,
   Plus,
   Sparkles,
   Trash2,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { collection, query } from 'firebase/firestore';
 import { useTranslation } from 'react-i18next';
 import { db } from '../../firebase';
+import { useAuth } from '../../contexts/AuthContext';
 import { useFirestoreCollectionQuery } from '../../hooks/useFirestoreSubscriptionQuery';
 import type {
   ClassBookingDoc,
+  ClassWaitlistDoc,
   GroupClassCategory,
   GroupClassDoc,
   GymDayOfWeek,
@@ -24,11 +29,16 @@ import {
   deleteGroupClassAdmin,
   getOccupancyStatusMeta,
   markClassBookingAttended,
+  notifyNextWaitersForOpenSpots,
+  notifyWaitlistMemberSpotOpen,
+  promoteWaitlistMemberAdmin,
   saveGroupClassAdmin,
   saveGymOccupancyAdmin,
   seedDefaultGroupClasses,
+  sortWaitlistQueueFifo,
 } from '../../services/gymClassService';
 import { getTurkeyDateStr } from '../../utils/membershipHelpers';
+import { notifyToast } from '../../utils/toast';
 
 interface GroupClassesAdminTabProps {
   adminName: string;
@@ -57,6 +67,7 @@ const LEVELS: LevelType[] = ['Başlangıç', 'Orta', 'İleri'];
 
 export default function GroupClassesAdminTab({ adminName }: GroupClassesAdminTabProps) {
   const { t } = useTranslation();
+  const { currentUser } = useAuth();
 
   const { occupancy, remoteClasses, classesLoading } = useGymClassesAndOccupancy(
     null,
@@ -94,8 +105,11 @@ export default function GroupClassesAdminTab({ adminName }: GroupClassesAdminTab
   const [clsMsg, setClsMsg] = useState('');
   const [clsErr, setClsErr] = useState('');
 
-  // Seçili ders katılımcı yoklama state
-  const [rosterClass, setRosterClass] = useState<GroupClassDoc | null>(null);
+  // Seçili ders katılımcı yoklama ve yedek listesi state
+  const [rosterClassId, setRosterClassId] = useState<string | null>(null);
+  const rosterClass = rosterClassId
+    ? remoteClasses.find((c) => c.id === rosterClassId) ?? null
+    : null;
   const [rosterBusyUid, setRosterBusyUid] = useState<string | null>(null);
 
   const rosterPath = rosterClass
@@ -113,6 +127,26 @@ export default function GroupClassesAdminTab({ adminName }: GroupClassesAdminTab
         id: d.id,
         ...(d.data() as Omit<ClassBookingDoc, 'id'>),
       })),
+  });
+
+  const waitlistPath = rosterClass
+    ? `groupClasses/${rosterClass.id}/waitlist`
+    : 'groupClasses/none/waitlist';
+  const { data: rosterWaitlist } = useFirestoreCollectionQuery<ClassWaitlistDoc>({
+    queryKey: ['adminClassWaitlist', rosterClass?.id ?? 'none'],
+    firestorePath: waitlistPath,
+    enabled: Boolean(rosterClass),
+    initialData: [],
+    silentError: true,
+    buildQuery: () =>
+      query(collection(db, 'groupClasses', rosterClass!.id, 'waitlist')),
+    mapSnapshot: (snap) =>
+      sortWaitlistQueueFifo(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ClassWaitlistDoc, 'id'>),
+        }))
+      ),
   });
 
   const meta = getOccupancyStatusMeta(occCount, occMax);
@@ -164,9 +198,29 @@ export default function GroupClassesAdminTab({ adminName }: GroupClassesAdminTab
         isActive,
         description,
       });
+
+      // Kapasite artırıldıysa ve yedek listesinde bekleyen varsa otomatik kontenjan bildirimi gönder
+      let notifiedCount = 0;
+      if (
+        existing &&
+        currentUser &&
+        capacity > existing.capacity &&
+        (existing.waitlistCount ?? 0) > 0
+      ) {
+        const openSpots = Math.max(0, capacity - existing.enrolledCount);
+        notifiedCount = await notifyNextWaitersForOpenSpots({
+          classItem: { ...existing, capacity, title, dayOfWeek, startTime, studioRoom },
+          openSpots,
+          actorUser: currentUser,
+          actorName: adminName,
+        });
+      }
+
       setClsMsg(
         editingId
-          ? t('admin.classes.classUpdatedMsg')
+          ? notifiedCount > 0
+            ? `${t('admin.classes.classUpdatedMsg')} Yedek listesindeki ${notifiedCount} üyeye kontenjan açıldı bildirimi gönderildi.`
+            : t('admin.classes.classUpdatedMsg')
           : t('admin.classes.classAddedMsg')
       );
       setEditingId(undefined);
@@ -222,6 +276,46 @@ export default function GroupClassesAdminTab({ adminName }: GroupClassesAdminTab
         memberId: booking.userId,
         memberName: booking.memberName,
       });
+    } finally {
+      setRosterBusyUid(null);
+    }
+  };
+
+  const handleNotifyWaiter = async (waiter: ClassWaitlistDoc) => {
+    if (!rosterClass || !currentUser) return;
+    setRosterBusyUid(waiter.userId);
+    try {
+      await notifyWaitlistMemberSpotOpen({
+        classItem: rosterClass,
+        waiter,
+        actorUser: currentUser,
+        actorName: adminName,
+      });
+      notifyToast.success(`${waiter.memberName} için kontenjan açıldı bildirimi gönderildi.`);
+    } catch (err) {
+      notifyToast.error(
+        err instanceof Error ? err.message : 'Bildirim gönderilemedi.'
+      );
+    } finally {
+      setRosterBusyUid(null);
+    }
+  };
+
+  const handlePromoteWaiter = async (waiter: ClassWaitlistDoc) => {
+    if (!rosterClass || !currentUser) return;
+    setRosterBusyUid(waiter.userId);
+    try {
+      await promoteWaitlistMemberAdmin({
+        classItem: rosterClass,
+        waiter,
+        actorUser: currentUser,
+        actorName: adminName,
+      });
+      notifyToast.success(`${waiter.memberName} yedek listeden kesin kayda alındı.`);
+    } catch (err) {
+      notifyToast.error(
+        err instanceof Error ? err.message : 'Üye terfi ettirilemedi.'
+      );
     } finally {
       setRosterBusyUid(null);
     }
@@ -578,6 +672,11 @@ export default function GroupClassesAdminTab({ adminName }: GroupClassesAdminTab
                         enrolled: cls.enrolledCount,
                         capacity: cls.capacity,
                       })}
+                      {(cls.waitlistCount ?? 0) > 0 && (
+                        <span className="text-amber-300 font-semibold">
+                          {' '}· {cls.waitlistCount} yedek
+                        </span>
+                      )}
                     </span>
                   </div>
 
@@ -585,7 +684,7 @@ export default function GroupClassesAdminTab({ adminName }: GroupClassesAdminTab
                     <button
                       type="button"
                       onClick={() =>
-                        setRosterClass(rosterClass?.id === cls.id ? null : cls)
+                        setRosterClassId(rosterClass?.id === cls.id ? null : cls.id)
                       }
                       className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-xs font-semibold text-[#e2e8f0] hover:bg-white/10 inline-flex items-center gap-1.5 cursor-pointer"
                     >
@@ -614,47 +713,119 @@ export default function GroupClassesAdminTab({ adminName }: GroupClassesAdminTab
                   </div>
 
                   {rosterClass?.id === cls.id && (
-                    <div className="mt-3 pt-3 border-t border-white/[0.08] space-y-2">
-                      <p className="text-xs font-semibold text-[#e2e8f0]">
-                        {t('admin.classes.rosterTitle', {
-                          count: rosterBookings.length,
-                        })}
-                      </p>
-                      {rosterBookings.length === 0 ? (
-                        <p className="text-xs text-[#94a3b8]">
-                          {t('admin.classes.emptyRoster')}
+                    <div className="mt-3 pt-3 border-t border-white/[0.08] space-y-4">
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-[#e2e8f0]">
+                          {t('admin.classes.rosterTitle', {
+                            count: rosterBookings.length,
+                          })}
                         </p>
-                      ) : (
-                        <div className="space-y-2">
-                          {rosterBookings.map((bk) => (
-                            <div
-                              key={bk.userId}
-                              className="flex items-center justify-between gap-2 bg-[#1a1d20] border border-white/[0.06] rounded-lg px-3 py-2"
-                            >
-                              <span className="text-xs font-medium text-[#e2e8f0]">
-                                {bk.memberName}
-                              </span>
-                              {bk.status === 'katıldı' ? (
-                                <span className="text-[11px] font-semibold text-[#00ff66] inline-flex items-center gap-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  {t('admin.classes.attendedStatus')}
+                        {rosterBookings.length === 0 ? (
+                          <p className="text-xs text-[#94a3b8]">
+                            {t('admin.classes.emptyRoster')}
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {rosterBookings.map((bk) => (
+                              <div
+                                key={bk.userId}
+                                className="flex items-center justify-between gap-2 bg-[#1a1d20] border border-white/[0.06] rounded-lg px-3 py-2"
+                              >
+                                <span className="text-xs font-medium text-[#e2e8f0]">
+                                  {bk.memberName}
                                 </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={rosterBusyUid === bk.userId}
-                                  onClick={() => void handleMarkAttended(bk)}
-                                  className="px-2.5 py-1 rounded bg-[#00ff66] text-[#121416] text-[11px] font-bold hover:bg-[#00e65c] cursor-pointer disabled:opacity-50"
+                                {bk.status === 'katıldı' ? (
+                                  <span className="text-[11px] font-semibold text-[#00ff66] inline-flex items-center gap-1">
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    {t('admin.classes.attendedStatus')}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={rosterBusyUid === bk.userId}
+                                    onClick={() => void handleMarkAttended(bk)}
+                                    className="px-2.5 py-1 rounded bg-[#00ff66] text-[#121416] text-[11px] font-bold hover:bg-[#00e65c] cursor-pointer disabled:opacity-50"
+                                  >
+                                    {rosterBusyUid === bk.userId
+                                      ? t('common.processing')
+                                      : t('admin.classes.markAttendedBtn')}
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Yedek Listesi (FIFO) Yönetimi */}
+                      <div className="pt-3 border-t border-white/[0.06] space-y-2">
+                        <p className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                          <ListOrdered className="w-3.5 h-3.5" />
+                          <span>Yedek Listesi Sırası ({rosterWaitlist.length})</span>
+                        </p>
+                        {rosterWaitlist.length === 0 ? (
+                          <p className="text-xs text-[#94a3b8]">
+                            Bu ders için yedek listede bekleyen üye yok.
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {rosterWaitlist.map((wl, idx) => {
+                              const hasOpenSpot =
+                                rosterClass.enrolledCount < rosterClass.capacity;
+                              const isWaiterBusy = rosterBusyUid === wl.userId;
+                              return (
+                                <div
+                                  key={wl.userId}
+                                  className="flex flex-wrap items-center justify-between gap-2 bg-[#1a1d20] border border-white/[0.06] rounded-lg px-3 py-2"
                                 >
-                                  {rosterBusyUid === bk.userId
-                                    ? t('common.processing')
-                                    : t('admin.classes.markAttendedBtn')}
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                                  <div className="min-w-0">
+                                    <span className="text-xs font-semibold text-[#e2e8f0] tabular-nums">
+                                      #{idx + 1} · {wl.memberName}
+                                    </span>
+                                    <span
+                                      className={`ml-2 text-[11px] font-medium ${
+                                        wl.status === 'kontenjan_açıldı'
+                                          ? 'text-[#00ff66]'
+                                          : 'text-amber-300'
+                                      }`}
+                                    >
+                                      {wl.status === 'kontenjan_açıldı'
+                                        ? 'Kontenjan Bildirildi'
+                                        : 'Sırada Bekliyor'}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={isWaiterBusy}
+                                      onClick={() => void handleNotifyWaiter(wl)}
+                                      className="px-2.5 py-1 rounded bg-[#121416] border border-amber-400/35 text-amber-200 text-[11px] font-semibold hover:border-amber-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <BellRing className="w-3 h-3" />
+                                      <span>Bildir</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isWaiterBusy || !hasOpenSpot}
+                                      title={
+                                        hasOpenSpot
+                                          ? 'Üyeyi doğrudan kesin kayda al'
+                                          : 'Önce kapasiteyi artırın veya boş kontenjan açın'
+                                      }
+                                      onClick={() => void handlePromoteWaiter(wl)}
+                                      className="px-2.5 py-1 rounded bg-[#00ff66] text-[#121416] text-[11px] font-bold hover:bg-[#00e65c] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                    >
+                                      <UserPlus className="w-3 h-3" />
+                                      <span>Kayda Al</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

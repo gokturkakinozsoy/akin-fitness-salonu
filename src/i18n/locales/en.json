@@ -2252,7 +2252,8 @@
       "paymentStatuses": {
         "ödendi": "paid",
         "beklemede": "pending",
-        "gecikmiş": "overdue"
+        "gecikmiş": "overdue",
+        "başarısız": "failed"
       },
       "membershipStatuses": {
         "aktif": "active",

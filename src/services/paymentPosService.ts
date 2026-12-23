@@ -1,8 +1,11 @@
 import { auth } from '../firebase';
 import type {
+  InstallmentCount,
   MembershipPackageId,
   OnlinePaymentProvider,
+  PricingTier,
 } from '../types/fitness';
+import type { PricingBreakdown } from '../../shared/pricing/membershipPricing';
 
 export interface PaymentGatewayCapabilities {
   stripeConfigured: boolean;
@@ -12,12 +15,20 @@ export interface PaymentGatewayCapabilities {
 }
 
 export interface PosCheckoutInitResult {
-  mode: 'redirect';
+  mode: 'redirect' | 'free_redemption';
   provider: OnlinePaymentProvider;
   sessionId?: string;
   token?: string;
-  checkoutUrl: string;
+  checkoutUrl?: string;
+  providerTransactionId?: string;
   amountTry: number;
+  originalAmountTry?: number;
+  discountAmountTry?: number;
+  couponCode?: string;
+  pricingTier?: PricingTier;
+  referralCodeUsed?: string;
+  autoRenew?: boolean;
+  installmentCount?: InstallmentCount;
 }
 
 export interface PosVerifiedResult {
@@ -26,10 +37,21 @@ export interface PosVerifiedResult {
   providerTransactionId: string;
   receiptNumber: string;
   paidAmountTry: number;
+  originalAmountTry?: number;
+  discountAmountTry?: number;
   currency: 'TRY';
   purpose: 'membership' | 'aidat';
   packageId: MembershipPackageId;
   pendingPaymentId?: string;
+  couponCode?: string;
+  pricingTier?: PricingTier;
+  referralCodeUsed?: string;
+  autoRenew?: boolean;
+  providerSubscriptionId?: string;
+  installmentCount?: InstallmentCount;
+  monthlyInstallmentTry?: number;
+  eArchiveInvoiceNo?: string;
+  eArchiveEttn?: string;
   cardLast4?: string;
   cardBrand?: string;
 }
@@ -76,11 +98,59 @@ async function getBearerToken(): Promise<string> {
   return user.getIdToken();
 }
 
+export async function validatePromoOnServer(params: {
+  packageId: MembershipPackageId;
+  couponCode?: string;
+  pricingTier?: PricingTier;
+  referralCode?: string;
+  installmentCount?: InstallmentCount;
+  isFirstMembership?: boolean;
+}): Promise<{
+  valid: boolean;
+  pricing?: PricingBreakdown;
+  error?: string;
+}> {
+  try {
+    const token = await getBearerToken();
+    const res = await fetch('/api/payments/validate-coupon', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      valid?: boolean;
+      pricing?: PricingBreakdown;
+      error?: string;
+    };
+    if (!res.ok || !data.valid) {
+      return {
+        valid: false,
+        error: data.error || 'Kupon veya indirim kodu doğrulanamadı.',
+      };
+    }
+    return { valid: true, pricing: data.pricing };
+  } catch {
+    return {
+      valid: false,
+      error: 'Kupon doğrulama servisine ulaşılamadı.',
+    };
+  }
+}
+
 export async function initiateOnlinePosCheckout(params: {
   provider: OnlinePaymentProvider;
   purpose: 'membership' | 'aidat';
   packageId: MembershipPackageId;
   pendingPaymentId?: string;
+  couponCode?: string;
+  pricingTier?: PricingTier;
+  referralCode?: string;
+  autoRenew?: boolean;
+  installmentCount?: InstallmentCount;
+  isFirstMembership?: boolean;
 }): Promise<PosCheckoutInitResult> {
   const token = await getBearerToken();
   const res = await fetch('/api/payments/checkout', {
@@ -105,7 +175,15 @@ export async function initiateOnlinePosCheckout(params: {
     );
   }
 
-  if (!res.ok || !data.checkoutUrl) {
+  if (!res.ok) {
+    throw new Error(data.error || 'Sanal POS ödeme oturumu başlatılamadı.');
+  }
+
+  if (data.mode === 'free_redemption') {
+    return data as PosCheckoutInitResult;
+  }
+
+  if (!data.checkoutUrl) {
     throw new Error(data.error || 'Sanal POS ödeme oturumu başlatılamadı.');
   }
 

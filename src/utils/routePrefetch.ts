@@ -14,6 +14,12 @@ export const routeLoaders = {
   membership: () => import('../MembershipPage'),
   classes: () => import('../ClassesPage'),
   kvkk: () => import('../KvkkPage'),
+  blog: () => import('../BlogPage'),
+  faq: () => import('../FaqPage'),
+  gallery: () => import('../GalleryPage'),
+  'virtual-tour': () => import('../VirtualTourPage'),
+  'local-seo': () => import('../LocalSeoPage'),
+  feedback: () => import('../FeedbackPage'),
   'ai-modal': () => import('../AiRoutineGeneratorModal'),
 } as const;
 
@@ -45,6 +51,16 @@ const STATIC_PATH_TARGETS: Readonly<Record<string, PrefetchTarget>> = {
   '/kayit': 'register',
   '/sifremi-unuttum': 'forgot-password',
   '/kvkk': 'kvkk',
+  '/blog': 'blog',
+  '/sss': 'faq',
+  '/galeri': 'gallery',
+  '/sanal-tur': 'virtual-tour',
+  '/geri-bildirim': 'feedback',
+  '/kadikoy-fitness-salonu': 'local-seo',
+  '/bagdat-caddesi-spor-salonu': 'local-seo',
+  '/atasehir-fitness-salonu': 'local-seo',
+  '/uskudar-fitness-salonu': 'local-seo',
+  '/besiktas-spor-salonu': 'local-seo',
 };
 
 const prefetchedCache = new Map<PrefetchTarget, Promise<unknown>>();
@@ -85,6 +101,9 @@ export function resolvePrefetchTarget(
   }
   if (cleanPath.startsWith('/rutin/')) {
     return 'explore';
+  }
+  if (cleanPath.startsWith('/blog/')) {
+    return 'blog';
   }
   return null;
 }

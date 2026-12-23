@@ -442,3 +442,331 @@ export function sanitizeFormCoachResponse(
   };
 }
 
+export const ALLOWED_COACH_INTENTS = [
+  'chat',
+  'weekly_summary',
+  'what_to_eat',
+  'deload_plan',
+] as const;
+
+export const DEFAULT_AI_COACH_DISCLAIMER =
+  'Bu AI koç önerileri genel spor ve beslenme bilgilendirmesi amaçlıdır; tıbbi tavsiye, teşhis veya diyetisyen/hekim muayenesi yerine geçmez.';
+
+export const AiCoachChatInputSchema = z
+  .object({
+    message: z
+      .string()
+      .transform((val) => sanitizeUserText(val, 600))
+      .refine((val) => val.length >= 2 && val.length <= 600, {
+        message: 'Koç mesajı 2 ile 600 karakter arasında olmalıdır.',
+      }),
+    intent: z.enum(ALLOWED_COACH_INTENTS).default('chat'),
+    goal: z.enum(ALLOWED_GOALS).default('form-koruma'),
+    level: z.enum(ALLOWED_LEVELS).default('Orta'),
+    profile: z
+      .object({
+        weightKg: z.coerce.number().min(30).max(250).optional(),
+        heightCm: z.coerce.number().int().min(120).max(230).optional(),
+        weeklyDays: z.coerce.number().int().min(1).max(7).optional(),
+      })
+      .optional(),
+    wellness: z
+      .object({
+        sleepHours: z.coerce.number().min(2).max(14),
+        sleepQuality: z.coerce.number().int().min(1).max(5),
+        energyLevel: z.coerce.number().int().min(1).max(5),
+        sorenessLevel: z.coerce.number().int().min(1).max(5),
+        stressLevel: z.coerce.number().int().min(1).max(5),
+      })
+      .optional(),
+    weeklyWorkoutSummary: z
+      .object({
+        sessionsLast7Days: z.coerce.number().int().min(0).max(50).default(0),
+        totalMinutesLast7Days: z.coerce.number().int().min(0).max(5000).default(0),
+        totalSetsLast7Days: z.coerce.number().int().min(0).max(2000).default(0),
+        totalVolumeKgLast7Days: z.coerce.number().min(0).max(2000000).default(0),
+        weeklyStreak: z.coerce.number().int().min(0).max(365).default(0),
+        recentSessions: z
+          .array(
+            z.object({
+              date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+              title: z.string().transform((v) => sanitizeUserText(v, 100)),
+              category: z.enum(ALLOWED_CATEGORIES),
+              muscleGroup: z
+                .string()
+                .transform((v) => sanitizeUserText(v, 40))
+                .optional(),
+              sets: z.coerce.number().int().min(1).max(100),
+              weightKg: z.coerce.number().min(0).max(1000),
+              durationMin: z.coerce.number().int().min(1).max(600),
+            })
+          )
+          .max(10)
+          .default([]),
+      })
+      .optional(),
+    nutritionSummary: z
+      .object({
+        dailyCalorieTarget: z.coerce.number().int().min(800).max(8000),
+        proteinTargetG: z.coerce.number().int().min(20).max(500),
+        carbsTargetG: z.coerce.number().int().min(20).max(1000),
+        fatTargetG: z.coerce.number().int().min(10).max(400),
+        waterTargetMl: z.coerce.number().int().min(500).max(10000),
+        todayCalories: z.coerce.number().int().min(0).max(15000).default(0),
+        todayProteinG: z.coerce.number().int().min(0).max(1000).default(0),
+        todayCarbsG: z.coerce.number().int().min(0).max(2000).default(0),
+        todayFatG: z.coerce.number().int().min(0).max(600).default(0),
+        todayWaterMl: z.coerce.number().int().min(0).max(15000).default(0),
+        weeklyAvgCalories: z.coerce.number().int().min(0).max(15000).default(0),
+        weeklyAvgProteinG: z.coerce.number().int().min(0).max(1000).default(0),
+        weeklyAvgWaterMl: z.coerce.number().int().min(0).max(15000).default(0),
+        weeklyLoggedDays: z.coerce.number().int().min(0).max(7).default(0),
+        todayMealNames: z
+          .array(z.string().transform((v) => sanitizeUserText(v, 80)))
+          .max(10)
+          .default([]),
+      })
+      .optional(),
+    activeRoutines: z
+      .array(
+        z.object({
+          id: z.string().transform((v) => sanitizeUserText(v, 100)),
+          title: z.string().transform((v) => sanitizeUserText(v, 120)),
+          category: z.enum(ALLOWED_CATEGORIES),
+          durationMin: z.coerce.number().int().min(10).max(180),
+          targetDays: z.coerce.number().int().min(1).max(7),
+          steps: z
+            .array(z.string().transform((v) => sanitizeUserText(v, 220)))
+            .max(12)
+            .default([]),
+        })
+      )
+      .max(5)
+      .default([]),
+    targetRoutineId: z
+      .string()
+      .transform((v) => sanitizeUserText(v, 100))
+      .optional(),
+    conversationHistory: z
+      .array(
+        z.object({
+          role: z.enum(['user', 'assistant']),
+          text: z.string().transform((v) => sanitizeUserText(v, 500)),
+        })
+      )
+      .max(8)
+      .default([]),
+  })
+  .strict();
+
+export type ValidatedAiCoachChatInput = z.infer<typeof AiCoachChatInputSchema>;
+
+export const AiCoachMealIdeaSchema = z.object({
+  mealType: z.enum(ALLOWED_MEAL_TYPES),
+  title: boundedString(2, 100),
+  portionLabel: boundedString(2, 80),
+  reason: boundedString(4, 220),
+  calories: z.number().int().min(40).max(2500),
+  proteinG: z.number().int().min(0).max(220),
+  carbsG: z.number().int().min(0).max(350),
+  fatG: z.number().int().min(0).max(180),
+});
+
+export const AiCoachDeloadProposalSchema = z.object({
+  targetRoutineId: z
+    .string()
+    .transform((v) => sanitizeUserText(v, 100))
+    .optional(),
+  originalTitle: boundedString(2, 140),
+  adaptedTitle: boundedString(2, 140),
+  intensityReductionPct: z.number().int().min(5).max(60),
+  recommendedDurationMin: z.number().int().min(15).max(120),
+  reason: boundedString(8, 400),
+  adaptedSteps: z.array(boundedString(4, 260)).min(2).max(16),
+  recoveryTips: z.array(boundedString(4, 220)).min(1).max(5),
+});
+
+export const AiCoachChatResponseSchema = z.object({
+  reply: boundedString(10, 2200),
+  highlights: z.array(boundedString(4, 240)).max(5).default([]),
+  mealIdeas: z.array(AiCoachMealIdeaSchema).max(3).optional(),
+  deloadProposal: AiCoachDeloadProposalSchema.optional(),
+  readinessAdvice: boundedString(4, 480).optional(),
+  disclaimer: boundedString(15, 340)
+    .optional()
+    .default(DEFAULT_AI_COACH_DISCLAIMER),
+});
+
+export type ValidatedAiCoachChatResponse = z.infer<
+  typeof AiCoachChatResponseSchema
+>;
+
+export function sanitizeAiCoachChatResponse(
+  raw: ValidatedAiCoachChatResponse
+): ValidatedAiCoachChatResponse {
+  const disclaimer =
+    raw.disclaimer && raw.disclaimer.toLowerCase().includes('tıbbi tavsiye')
+      ? raw.disclaimer
+      : DEFAULT_AI_COACH_DISCLAIMER;
+  return {
+    ...raw,
+    highlights: (raw.highlights || []).slice(0, 5),
+    mealIdeas:
+      raw.mealIdeas && raw.mealIdeas.length > 0
+        ? raw.mealIdeas.slice(0, 3)
+        : undefined,
+    disclaimer,
+  };
+}
+
+export const ALLOWED_IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
+export const ALLOWED_DIETARY_FILTER_TAGS = [
+  'vegan',
+  'vejetaryen',
+  'glutensiz',
+  'laktozsuz',
+  'kuruyemissiz',
+  'ketojenik',
+  'yuksek-protein',
+  'helal',
+] as const;
+
+const base64ImageField = z
+  .string()
+  .min(100, 'Görsel verisi çok küçük veya boş.')
+  .max(3_800_000, 'Görsel boyutu çok büyük (maks. ~2.8 MB).')
+  .regex(/^[A-Za-z0-9+/=\r\n]+$/, 'Geçersiz base64 görsel formatı.');
+
+export const MealPhotoInputSchema = z
+  .object({
+    imageBase64: base64ImageField,
+    mimeType: z.enum(ALLOWED_IMAGE_MIME_TYPES).default('image/jpeg'),
+    mealTypeHint: z.enum(ALLOWED_MEAL_TYPES).optional(),
+    dietaryTags: z.array(z.enum(ALLOWED_DIETARY_FILTER_TAGS)).max(8).default([]),
+    allergyNotes: z
+      .string()
+      .max(240)
+      .transform((v) => sanitizeUserText(v, 240))
+      .optional(),
+    extraNote: z
+      .string()
+      .max(200)
+      .transform((v) => sanitizeUserText(v, 200))
+      .optional(),
+  })
+  .strict();
+
+export const DEFAULT_NUTRITION_DISCLAIMER =
+  'Öğün fotoğrafı kalori ve makro tahminleri bilgilendirme amaçlıdır; klinik diyetisyen değerlendirmesi veya tıbbi tavsiye yerine geçmez.';
+
+export const MealPhotoEstimateResponseSchema = z.object({
+  foodName: boundedString(2, 110),
+  mealType: z.enum(ALLOWED_MEAL_TYPES),
+  portionLabel: boundedString(2, 80),
+  calories: z.number().int().min(10).max(3500),
+  proteinG: z.number().int().min(0).max(250),
+  carbsG: z.number().int().min(0).max(450),
+  fatG: z.number().int().min(0).max(220),
+  fiberG: z.number().int().min(0).max(120).optional(),
+  confidence: z.enum(['yüksek', 'orta', 'düşük']),
+  detectedIngredients: z.array(boundedString(2, 60)).min(1).max(12),
+  allergyWarnings: z.array(boundedString(2, 120)).max(6).default([]),
+  coachNote: boundedString(6, 360),
+  disclaimer: boundedString(15, 340)
+    .optional()
+    .default(DEFAULT_NUTRITION_DISCLAIMER),
+});
+
+export type ValidatedMealPhotoEstimate = z.infer<
+  typeof MealPhotoEstimateResponseSchema
+>;
+
+export function sanitizeMealPhotoEstimate(
+  raw: ValidatedMealPhotoEstimate
+): ValidatedMealPhotoEstimate {
+  const disclaimer =
+    raw.disclaimer &&
+    (raw.disclaimer.toLowerCase().includes('diyetisyen') ||
+      raw.disclaimer.toLowerCase().includes('tıbbi'))
+      ? raw.disclaimer
+      : DEFAULT_NUTRITION_DISCLAIMER;
+  return {
+    ...raw,
+    detectedIngredients: raw.detectedIngredients.slice(0, 12),
+    allergyWarnings: (raw.allergyWarnings || []).slice(0, 6),
+    disclaimer,
+  };
+}
+
+export const InbodyScanInputSchema = z
+  .object({
+    imageBase64: base64ImageField,
+    mimeType: z.enum(ALLOWED_IMAGE_MIME_TYPES).default('image/jpeg'),
+    deviceHint: z
+      .string()
+      .max(60)
+      .transform((v) => sanitizeUserText(v, 60))
+      .optional(),
+  })
+  .strict();
+
+export const DEFAULT_INBODY_DISCLAIMER =
+  'Optik sonuç kağıdı taraması otomatik veri girişi kolaylığı sağlar; kaydetmeden önce değerleri InBody/cihaz çıktınızla karşılaştırın. Bu özet tıbbi tanı yerine geçmez.';
+
+export const InbodyScanResponseSchema = z.object({
+  measuredDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  deviceModel: boundedString(2, 80).optional(),
+  weightKg: z.number().min(25).max(300),
+  bodyFatPct: z.number().min(2).max(70).optional(),
+  skeletalMuscleKg: z.number().min(5).max(120).optional(),
+  bodyWaterPct: z.number().min(20).max(85).optional(),
+  visceralFatLevel: z.number().min(1).max(30).optional(),
+  bmrKcal: z.number().int().min(700).max(6000).optional(),
+  bmi: z.number().min(10).max(70).optional(),
+  inbodyScore: z.number().min(20).max(120).optional(),
+  confidence: z.enum(['yüksek', 'orta', 'düşük']),
+  summaryNote: boundedString(6, 360),
+  disclaimer: boundedString(15, 340)
+    .optional()
+    .default(DEFAULT_INBODY_DISCLAIMER),
+});
+
+export type ValidatedInbodyScanResult = z.infer<typeof InbodyScanResponseSchema>;
+
+export function sanitizeInbodyScanResult(
+  raw: ValidatedInbodyScanResult
+): ValidatedInbodyScanResult {
+  const disclaimer =
+    raw.disclaimer && raw.disclaimer.toLowerCase().includes('tıbbi')
+      ? raw.disclaimer
+      : DEFAULT_INBODY_DISCLAIMER;
+  return {
+    ...raw,
+    weightKg: Math.round(raw.weightKg * 10) / 10,
+    bodyFatPct:
+      raw.bodyFatPct !== undefined
+        ? Math.round(raw.bodyFatPct * 10) / 10
+        : undefined,
+    skeletalMuscleKg:
+      raw.skeletalMuscleKg !== undefined
+        ? Math.round(raw.skeletalMuscleKg * 10) / 10
+        : undefined,
+    bodyWaterPct:
+      raw.bodyWaterPct !== undefined
+        ? Math.round(raw.bodyWaterPct * 10) / 10
+        : undefined,
+    bmi: raw.bmi !== undefined ? Math.round(raw.bmi * 10) / 10 : undefined,
+    disclaimer,
+  };
+}
+
+
+

@@ -3,6 +3,18 @@ import fs from 'fs';
 import path from 'path';
 import type { VerifiedAuthUser } from './aiHelpers';
 
+import {
+  buildEArchiveInvoiceMetadata,
+  calculateMembershipPricing,
+  clampInstallmentCount,
+  normalizePromoCode,
+  type InstallmentCount,
+  type PricingBreakdown,
+  type PricingTier,
+  type PromoCouponKind,
+  type PromoCouponRule,
+} from '../../shared/pricing/membershipPricing';
+
 export type SupportedPosProvider = 'stripe' | 'iyzico';
 export type PaymentPurpose = 'membership' | 'aidat';
 export type PackageTierId = 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
@@ -20,7 +32,16 @@ export interface AuthoritativePaymentItem {
   packageName: string;
   durationMonths: 1 | 3 | 6 | 12;
   amountTry: number;
+  originalAmountTry: number;
+  discountAmountTry: number;
+  pricingTier: PricingTier;
+  couponCode?: string;
+  referralCodeUsed?: string;
+  autoRenew: boolean;
+  installmentCount: InstallmentCount;
+  monthlyInstallmentTry: number;
   pendingPaymentId?: string;
+  pricingBreakdown?: PricingBreakdown;
 }
 
 export interface VerifiedPosResult {
@@ -29,10 +50,21 @@ export interface VerifiedPosResult {
   providerTransactionId: string;
   receiptNumber: string;
   paidAmountTry: number;
+  originalAmountTry?: number;
+  discountAmountTry?: number;
   currency: 'TRY';
   purpose: PaymentPurpose;
   packageId: PackageTierId;
   pendingPaymentId?: string;
+  couponCode?: string;
+  pricingTier?: PricingTier;
+  referralCodeUsed?: string;
+  autoRenew?: boolean;
+  providerSubscriptionId?: string;
+  installmentCount?: InstallmentCount;
+  monthlyInstallmentTry?: number;
+  eArchiveInvoiceNo?: string;
+  eArchiveEttn?: string;
   cardLast4?: string;
   cardBrand?: string;
 }
@@ -205,11 +237,124 @@ function readFirestoreNum(field: { integerValue?: string; doubleValue?: number }
   return 0;
 }
 
+function readFirestoreStrArray(
+  field: { arrayValue?: { values?: Array<{ stringValue?: string }> } } | undefined
+): string[] | undefined {
+  const vals = field?.arrayValue?.values;
+  if (!Array.isArray(vals)) return undefined;
+  return vals
+    .map((v) => v.stringValue)
+    .filter((v): v is string => typeof v === 'string' && v.length > 0);
+}
+
+export async function fetchPromoCouponFromFirestore(
+  rawCode: string,
+  authToken: string
+): Promise<PromoCouponRule | null> {
+  const code = normalizePromoCode(rawCode);
+  if (!code || code.length < 3) return null;
+  const baseUrl = getFirestoreBaseUrl();
+  if (!baseUrl) return null;
+
+  try {
+    const res = await fetch(
+      `${baseUrl}/promoCoupons/${encodeURIComponent(code)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      }
+    );
+    if (!res.ok) return null;
+    const doc = (await res.json()) as {
+      fields?: Record<string, any>;
+    };
+    const f = doc.fields;
+    if (!f) return null;
+
+    const kind = (f.kind?.stringValue || 'yuzde') as PromoCouponKind;
+    return {
+      code: f.code?.stringValue || code,
+      title: f.title?.stringValue || code,
+      description: f.description?.stringValue || '',
+      kind,
+      discountPct:
+        f.discountPct !== undefined ? readFirestoreNum(f.discountPct) : undefined,
+      discountTry:
+        f.discountTry !== undefined ? readFirestoreNum(f.discountTry) : undefined,
+      minAmountTry:
+        f.minAmountTry !== undefined
+          ? readFirestoreNum(f.minAmountTry)
+          : undefined,
+      applicablePackages: readFirestoreStrArray(f.applicablePackages) as
+        | PackageTierId[]
+        | undefined,
+      maxUses:
+        f.maxUses !== undefined ? Math.round(readFirestoreNum(f.maxUses)) : undefined,
+      usedCount: Math.round(readFirestoreNum(f.usedCount)),
+      validFrom: f.validFrom?.stringValue || undefined,
+      validUntil: f.validUntil?.stringValue || undefined,
+      isActive: f.isActive?.booleanValue === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchReferralCodeFromFirestore(
+  rawCode: string,
+  authToken: string
+): Promise<{
+  code: string;
+  ownerId: string;
+  ownerName: string;
+  rewardDays: number;
+  friendDiscountPct: number;
+  isActive: boolean;
+} | null> {
+  const code = normalizePromoCode(rawCode);
+  if (!code || code.length < 4) return null;
+  const baseUrl = getFirestoreBaseUrl();
+  if (!baseUrl) return null;
+
+  try {
+    const res = await fetch(
+      `${baseUrl}/referralCodes/${encodeURIComponent(code)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      }
+    );
+    if (!res.ok) return null;
+    const doc = (await res.json()) as { fields?: Record<string, any> };
+    const f = doc.fields;
+    if (!f) return null;
+
+    return {
+      code: f.code?.stringValue || code,
+      ownerId: f.ownerId?.stringValue || '',
+      ownerName: f.ownerName?.stringValue || 'Akın Fitness Üyesi',
+      rewardDays: Math.round(readFirestoreNum(f.rewardDays)) || 30,
+      friendDiscountPct: Math.round(readFirestoreNum(f.friendDiscountPct)) || 15,
+      isActive: f.isActive?.booleanValue === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveAuthoritativePaymentItem(params: {
   authUser: VerifiedAuthUser;
   purpose: PaymentPurpose;
   packageId: PackageTierId;
   pendingPaymentId?: string;
+  couponCode?: string;
+  pricingTier?: PricingTier;
+  referralCode?: string;
+  autoRenew?: boolean;
+  installmentCount?: number;
+  isFirstMembership?: boolean;
 }): Promise<{ ok: true; item: AuthoritativePaymentItem } | { ok: false; status: number; error: string }> {
   const baseUrl = getFirestoreBaseUrl();
 
@@ -282,6 +427,12 @@ export async function resolveAuthoritativePaymentItem(params: {
       return { ok: false, status: 400, error: 'Aidat tutarı geçersiz.' };
     }
 
+    const installmentCount = clampInstallmentCount(params.installmentCount, amountTry);
+    const monthlyInstallmentTry =
+      installmentCount > 1
+        ? Math.round((amountTry / installmentCount) * 100) / 100
+        : amountTry;
+
     return {
       ok: true,
       item: {
@@ -290,6 +441,12 @@ export async function resolveAuthoritativePaymentItem(params: {
         packageName: fields.packageName?.stringValue || defaultPkg.name,
         durationMonths,
         amountTry,
+        originalAmountTry: amountTry,
+        discountAmountTry: 0,
+        pricingTier: 'standart',
+        autoRenew: false,
+        installmentCount,
+        monthlyInstallmentTry,
         pendingPaymentId: params.pendingPaymentId,
       },
     };
@@ -297,66 +454,113 @@ export async function resolveAuthoritativePaymentItem(params: {
 
   // Üyelik paketi tutarı yetkili Firestore paket yapılandırmasından (yoksa varsayılan katalogdan) okunur
   const fallbackPkg = DEFAULT_PACKAGE_CATALOG[params.packageId];
-  if (!baseUrl) {
-    return {
-      ok: true,
-      item: {
-        purpose: 'membership',
-        packageId: params.packageId,
-        packageName: fallbackPkg.name,
-        durationMonths: fallbackPkg.durationMonths,
-        amountTry: fallbackPkg.priceTry,
-      },
-    };
+  let resolvedName = fallbackPkg.name;
+  let resolvedDuration: 1 | 3 | 6 | 12 = fallbackPkg.durationMonths;
+  let basePriceTry = fallbackPkg.priceTry;
+
+  if (baseUrl) {
+    try {
+      const pkgRes = await fetch(
+        `${baseUrl}/membershipPackages/${encodeURIComponent(params.packageId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${params.authUser.token}`,
+          },
+        }
+      );
+      if (pkgRes.ok) {
+        const pkgDoc = (await pkgRes.json()) as {
+          fields?: {
+            name?: { stringValue?: string };
+            durationMonths?: { integerValue?: string; doubleValue?: number };
+            priceTry?: { integerValue?: string; doubleValue?: number };
+            isActive?: { booleanValue?: boolean };
+          };
+        };
+        const fields = pkgDoc.fields;
+        if (fields) {
+          if (fields.isActive?.booleanValue === false) {
+            return {
+              ok: false,
+              status: 400,
+              error: 'Seçilen üyelik paketi şu anda satışa kapalı.',
+            };
+          }
+          const remotePrice = Math.round(readFirestoreNum(fields.priceTry));
+          const remoteDuration = Math.round(readFirestoreNum(fields.durationMonths));
+          if (remotePrice >= 1 && remotePrice <= 500000) {
+            resolvedName = fields.name?.stringValue || fallbackPkg.name;
+            resolvedDuration = ([1, 3, 6, 12].includes(remoteDuration)
+              ? remoteDuration
+              : fallbackPkg.durationMonths) as 1 | 3 | 6 | 12;
+            basePriceTry = remotePrice;
+          }
+        }
+      }
+    } catch {
+      // Varsayılan katalogla devam et
+    }
   }
 
-  try {
-    const pkgRes = await fetch(
-      `${baseUrl}/membershipPackages/${encodeURIComponent(params.packageId)}`,
-      {
-        headers: {
-          Authorization: `Bearer ${params.authUser.token}`,
-        },
-      }
+  // Sunucu taraflı kupon / hediye çeki doğrulama
+  let couponRule: PromoCouponRule | null = null;
+  if (params.couponCode && params.couponCode.trim()) {
+    couponRule = await fetchPromoCouponFromFirestore(
+      params.couponCode,
+      params.authUser.token
     );
-    if (pkgRes.ok) {
-      const pkgDoc = (await pkgRes.json()) as {
-        fields?: {
-          name?: { stringValue?: string };
-          durationMonths?: { integerValue?: string; doubleValue?: number };
-          priceTry?: { integerValue?: string; doubleValue?: number };
-          isActive?: { booleanValue?: boolean };
-        };
+    if (!couponRule) {
+      return {
+        ok: false,
+        status: 404,
+        error: 'Girilen kupon veya hediye çeki kodu bulunamadı.',
       };
-      const fields = pkgDoc.fields;
-      if (fields) {
-        if (fields.isActive?.booleanValue === false) {
-          return {
-            ok: false,
-            status: 400,
-            error: 'Seçilen üyelik paketi şu anda satışa kapalı.',
-          };
-        }
-        const remotePrice = Math.round(readFirestoreNum(fields.priceTry));
-        const remoteDuration = Math.round(readFirestoreNum(fields.durationMonths));
-        if (remotePrice >= 1 && remotePrice <= 500000) {
-          return {
-            ok: true,
-            item: {
-              purpose: 'membership',
-              packageId: params.packageId,
-              packageName: fields.name?.stringValue || fallbackPkg.name,
-              durationMonths: ([1, 3, 6, 12].includes(remoteDuration)
-                ? remoteDuration
-                : fallbackPkg.durationMonths) as 1 | 3 | 6 | 12,
-              amountTry: remotePrice,
-            },
-          };
-        }
-      }
     }
-  } catch {
-    // Varsayılan katalogla devam et
+  }
+
+  // Sunucu taraflı arkadaşını getir referans kodu doğrulama (kendi kendini davet engellenir)
+  let verifiedReferralCode: string | undefined;
+  let referralDiscountPct = 0;
+  if (params.referralCode && params.referralCode.trim()) {
+    const refDoc = await fetchReferralCodeFromFirestore(
+      params.referralCode,
+      params.authUser.token
+    );
+    if (!refDoc || !refDoc.isActive) {
+      return {
+        ok: false,
+        status: 404,
+        error: 'Girilen arkadaş davet kodu bulunamadı veya aktif değil.',
+      };
+    }
+    if (refDoc.ownerId === params.authUser.uid) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Kendi davet kodunuzu kendi üyeliğinizde kullanamazsınız.',
+      };
+    }
+    verifiedReferralCode = refDoc.code;
+    referralDiscountPct = refDoc.friendDiscountPct;
+  }
+
+  const pricing = calculateMembershipPricing({
+    basePriceTry,
+    packageId: params.packageId,
+    pricingTier: params.pricingTier || 'standart',
+    coupon: couponRule,
+    referralCode: verifiedReferralCode,
+    referralDiscountPct,
+    isFirstMembership: params.isFirstMembership,
+    installmentCount: params.installmentCount,
+  });
+
+  if (couponRule && !pricing.couponValidation.valid) {
+    return {
+      ok: false,
+      status: 400,
+      error: pricing.couponValidation.reason || 'Kupon kodu bu işlem için geçerli değil.',
+    };
   }
 
   return {
@@ -364,9 +568,18 @@ export async function resolveAuthoritativePaymentItem(params: {
     item: {
       purpose: 'membership',
       packageId: params.packageId,
-      packageName: fallbackPkg.name,
-      durationMonths: fallbackPkg.durationMonths,
-      amountTry: fallbackPkg.priceTry,
+      packageName: resolvedName,
+      durationMonths: resolvedDuration,
+      amountTry: pricing.netAmountTry,
+      originalAmountTry: pricing.originalAmountTry,
+      discountAmountTry: pricing.totalDiscountTry,
+      pricingTier: pricing.pricingTier,
+      couponCode: pricing.appliedCouponCode,
+      referralCodeUsed: pricing.appliedReferralCode,
+      autoRenew: Boolean(params.autoRenew),
+      installmentCount: pricing.installmentCount,
+      monthlyInstallmentTry: pricing.monthlyInstallmentTry,
+      pricingBreakdown: pricing,
     },
   };
 }
@@ -408,8 +621,11 @@ export async function createStripeCheckoutSession(params: {
     throw new Error('STRIPE_NOT_CONFIGURED');
   }
 
+  const isSubscriptionMode =
+    params.item.autoRenew && params.item.purpose === 'membership';
+
   const body = new URLSearchParams();
-  body.set('mode', 'payment');
+  body.set('mode', isSubscriptionMode ? 'subscription' : 'payment');
   body.set('payment_method_types[0]', 'card');
   body.set('line_items[0][price_data][currency]', 'try');
   body.set(
@@ -424,8 +640,20 @@ export async function createStripeCheckoutSession(params: {
     'line_items[0][price_data][product_data][description]',
     params.item.purpose === 'aidat'
       ? 'Üyelik Aidat Ödemesi'
+      : isSubscriptionMode
+      ? `${params.item.durationMonths} Aylık Otomatik Yenilenen Abonelik`
       : `${params.item.durationMonths} Aylık Salon Üyeliği`
   );
+  if (isSubscriptionMode) {
+    body.set('line_items[0][price_data][recurring][interval]', 'month');
+    body.set(
+      'line_items[0][price_data][recurring][interval_count]',
+      String(params.item.durationMonths)
+    );
+    body.set('subscription_data[metadata][userId]', params.authUser.uid);
+    body.set('subscription_data[metadata][packageId]', params.item.packageId);
+    body.set('subscription_data[metadata][pricingTier]', params.item.pricingTier);
+  }
   body.set('line_items[0][quantity]', '1');
   if (params.authUser.email) {
     body.set('customer_email', params.authUser.email);
@@ -434,6 +662,17 @@ export async function createStripeCheckoutSession(params: {
   body.set('metadata[userId]', params.authUser.uid);
   body.set('metadata[purpose]', params.item.purpose);
   body.set('metadata[packageId]', params.item.packageId);
+  body.set('metadata[pricingTier]', params.item.pricingTier);
+  body.set('metadata[originalAmountTry]', String(params.item.originalAmountTry));
+  body.set('metadata[discountAmountTry]', String(params.item.discountAmountTry));
+  body.set('metadata[autoRenew]', isSubscriptionMode ? 'true' : 'false');
+  body.set('metadata[installmentCount]', String(params.item.installmentCount));
+  if (params.item.couponCode) {
+    body.set('metadata[couponCode]', params.item.couponCode);
+  }
+  if (params.item.referralCodeUsed) {
+    body.set('metadata[referralCode]', params.item.referralCodeUsed);
+  }
   if (params.item.pendingPaymentId) {
     body.set('metadata[pendingPaymentId]', params.item.pendingPaymentId);
   }
@@ -492,16 +731,25 @@ export async function retrieveAndVerifyStripeSession(params: {
 
   const session = (await response.json()) as {
     id?: string;
+    mode?: string;
     payment_status?: string;
     status?: string;
     amount_total?: number;
     currency?: string;
     client_reference_id?: string;
+    subscription?: string | { id?: string };
     metadata?: {
       userId?: string;
       purpose?: string;
       packageId?: string;
       pendingPaymentId?: string;
+      couponCode?: string;
+      pricingTier?: string;
+      referralCode?: string;
+      autoRenew?: string;
+      installmentCount?: string;
+      originalAmountTry?: string;
+      discountAmountTry?: string;
     };
     payment_intent?:
       | string
@@ -536,11 +784,33 @@ export async function retrieveAndVerifyStripeSession(params: {
     typeof session.payment_intent === 'object' && session.payment_intent
       ? session.payment_intent
       : null;
-  const providerTxId = piObj?.id || (typeof session.payment_intent === 'string' ? session.payment_intent : session.id);
+  const providerTxId =
+    piObj?.id ||
+    (typeof session.payment_intent === 'string'
+      ? session.payment_intent
+      : session.id);
+  const providerSubId =
+    typeof session.subscription === 'string'
+      ? session.subscription
+      : session.subscription?.id;
   const rawPurpose = session.metadata?.purpose === 'aidat' ? 'aidat' : 'membership';
   const rawPkg = (session.metadata?.packageId || 'monthly') as PackageTierId;
   const packageId: PackageTierId = rawPkg in DEFAULT_PACKAGE_CATALOG ? rawPkg : 'monthly';
   const paidAmountTry = Math.round((Number(session.amount_total) || 0) / 100);
+  const originalAmountTry = Number(session.metadata?.originalAmountTry) || paidAmountTry;
+  const discountAmountTry = Number(session.metadata?.discountAmountTry) || 0;
+  const installmentCount = clampInstallmentCount(
+    Number(session.metadata?.installmentCount) || 1,
+    paidAmountTry
+  );
+  const monthlyInstallmentTry =
+    installmentCount > 1
+      ? Math.round((paidAmountTry / installmentCount) * 100) / 100
+      : paidAmountTry;
+  const rawTier = session.metadata?.pricingTier;
+  const pricingTier: PricingTier =
+    rawTier === 'ogrenci' || rawTier === 'kurumsal' ? rawTier : 'standart';
+  const eArchive = buildEArchiveInvoiceMetadata(providerTxId);
 
   return {
     verified: true,
@@ -548,10 +818,21 @@ export async function retrieveAndVerifyStripeSession(params: {
     providerTransactionId: providerTxId,
     receiptNumber: generateServerReceiptNumber(providerTxId),
     paidAmountTry,
+    originalAmountTry,
+    discountAmountTry,
     currency: 'TRY',
     purpose: rawPurpose,
     packageId,
     pendingPaymentId: session.metadata?.pendingPaymentId || undefined,
+    couponCode: session.metadata?.couponCode || undefined,
+    pricingTier,
+    referralCodeUsed: session.metadata?.referralCode || undefined,
+    autoRenew: session.mode === 'subscription' || session.metadata?.autoRenew === 'true',
+    providerSubscriptionId: providerSubId || undefined,
+    installmentCount,
+    monthlyInstallmentTry,
+    eArchiveInvoiceNo: eArchive.eArchiveInvoiceNo,
+    eArchiveEttn: eArchive.eArchiveEttn,
     cardLast4: piObj?.payment_method?.card?.last4,
     cardBrand: piObj?.payment_method?.card?.brand?.toUpperCase(),
   };
@@ -571,11 +852,26 @@ export async function createIyzicoCheckoutForm(params: {
 
   const { url: baseUrl } = resolveSafeIyzicoBaseUrl();
   const uriPath = '/payment/iyzipos/checkoutform/initialize/auth/ecom';
-  const conversationId = `${params.authUser.uid}::${params.item.purpose}::${params.item.packageId}::${
-    params.item.pendingPaymentId || 'none'
-  }::${Date.now()}`;
+  const conversationId = [
+    params.authUser.uid,
+    params.item.purpose,
+    params.item.packageId,
+    params.item.pendingPaymentId || 'none',
+    params.item.autoRenew ? 'sub1' : 'sub0',
+    `ins${params.item.installmentCount}`,
+    params.item.pricingTier,
+    params.item.couponCode || 'nocpn',
+    params.item.referralCodeUsed || 'noref',
+    String(Date.now()),
+  ].join('::');
   const priceStr = params.item.amountTry.toFixed(2);
   const memberEmail = params.authUser.email || `member.${params.authUser.uid.slice(0, 8)}@akinfitness.local`;
+  const enabledInstallments =
+    params.item.installmentCount > 1
+      ? Array.from(new Set([1, params.item.installmentCount, 2, 3, 6, 9, 12])).sort(
+          (a, b) => a - b
+        )
+      : [1, 2, 3, 6, 9, 12];
 
   const payload = {
     locale: 'tr',
@@ -584,9 +880,9 @@ export async function createIyzicoCheckoutForm(params: {
     paidPrice: priceStr,
     currency: 'TRY',
     basketId: `AKIN_${params.item.packageId}_${Date.now()}`,
-    paymentGroup: 'PRODUCT',
+    paymentGroup: params.item.autoRenew ? 'SUBSCRIPTION' : 'PRODUCT',
     callbackUrl: `${params.origin}/api/payments/iyzico-callback`,
-    enabledInstallments: [1, 2, 3, 6],
+    enabledInstallments,
     buyer: {
       id: params.authUser.uid.slice(0, 64),
       name: 'Akın Fitness',
@@ -694,6 +990,8 @@ export async function retrieveAndVerifyIyzicoToken(params: {
     paymentId?: string;
     conversationId?: string;
     paidPrice?: number | string;
+    price?: number | string;
+    installment?: number;
     lastFourDigits?: string;
     cardAssociation?: string;
     errorMessage?: string;
@@ -713,18 +1011,44 @@ export async function retrieveAndVerifyIyzicoToken(params: {
   const rawPkg = (parts[2] || 'monthly') as PackageTierId;
   const packageId: PackageTierId = rawPkg in DEFAULT_PACKAGE_CATALOG ? rawPkg : 'monthly';
   const pendingPaymentId = parts[3] && parts[3] !== 'none' ? parts[3] : undefined;
+  const autoRenew = parts[4] === 'sub1';
+  const parsedIns = Number((parts[5] || '').replace(/^ins/, '')) || detail.installment || 1;
+  const rawTier = parts[6];
+  const pricingTier: PricingTier =
+    rawTier === 'ogrenci' || rawTier === 'kurumsal' ? rawTier : 'standart';
+  const couponCode = parts[7] && parts[7] !== 'nocpn' ? parts[7] : undefined;
+  const referralCodeUsed = parts[8] && parts[8] !== 'noref' ? parts[8] : undefined;
   const providerTxId = detail.paymentId || `iyz_${params.token.slice(0, 18)}`;
+  const paidAmountTry = Math.round(Number(detail.paidPrice) || 0);
+  const installmentCount = clampInstallmentCount(
+    detail.installment || parsedIns,
+    paidAmountTry
+  );
+  const monthlyInstallmentTry =
+    installmentCount > 1
+      ? Math.round((paidAmountTry / installmentCount) * 100) / 100
+      : paidAmountTry;
+  const eArchive = buildEArchiveInvoiceMetadata(providerTxId);
 
   return {
     verified: true,
     provider: 'iyzico',
     providerTransactionId: providerTxId,
     receiptNumber: generateServerReceiptNumber(providerTxId),
-    paidAmountTry: Math.round(Number(detail.paidPrice) || 0),
+    paidAmountTry,
     currency: 'TRY',
     purpose: rawPurpose,
     packageId,
     pendingPaymentId,
+    couponCode,
+    pricingTier,
+    referralCodeUsed,
+    autoRenew,
+    providerSubscriptionId: autoRenew ? `iyzsub_${providerTxId}` : undefined,
+    installmentCount,
+    monthlyInstallmentTry,
+    eArchiveInvoiceNo: eArchive.eArchiveInvoiceNo,
+    eArchiveEttn: eArchive.eArchiveEttn,
     cardLast4:
       detail.lastFourDigits && /^[0-9]{4}$/.test(detail.lastFourDigits)
         ? detail.lastFourDigits

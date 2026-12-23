@@ -6,6 +6,7 @@ import {
   Heart,
   LogOut,
   Menu,
+  MessageSquareHeart,
   Plus,
   QrCode,
   Salad,
@@ -418,6 +419,23 @@ export default function Navbar() {
                         type="button"
                         onClick={() => {
                           setIsUserMenuOpen(false);
+                          navigate('/geri-bildirim');
+                        }}
+                        {...getPrefetchHandlers('feedback')}
+                        className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                          currentView === 'feedback'
+                            ? 'bg-[#00ff66]/15 text-[#00ff66] font-semibold'
+                            : 'text-[#e2e8f0] hover:bg-white/[0.05] hover:text-[#00ff66]'
+                        }`}
+                      >
+                        <MessageSquareHeart className="w-4 h-4 shrink-0 text-[#00ff66]" />
+                        <span>Geri Bildirim &amp; Öneri</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
                           navigateProtected('profile');
                         }}
                         {...getPrefetchHandlers('profile')}
@@ -526,6 +544,41 @@ export default function Navbar() {
           >
             <span>{t('nav.nutrition')}</span>
           </NavLink>
+
+          <div className="pt-1.5 mt-1.5 border-t border-white/[0.08] grid grid-cols-2 gap-1.5">
+            <NavLink
+              to="/blog"
+              onClick={closeMenus}
+              {...getPrefetchHandlers('blog')}
+              className={() => mobileLinkClass(currentView === 'blog')}
+            >
+              <span>Blog &amp; Rehberler</span>
+            </NavLink>
+            <NavLink
+              to="/sanal-tur"
+              onClick={closeMenus}
+              {...getPrefetchHandlers('virtual-tour')}
+              className={() => mobileLinkClass(currentView === 'virtual-tour')}
+            >
+              <span>360° Sanal Tur</span>
+            </NavLink>
+            <NavLink
+              to="/galeri"
+              onClick={closeMenus}
+              {...getPrefetchHandlers('gallery')}
+              className={() => mobileLinkClass(currentView === 'gallery')}
+            >
+              <span>Galeri</span>
+            </NavLink>
+            <NavLink
+              to="/geri-bildirim"
+              onClick={closeMenus}
+              {...getPrefetchHandlers('feedback')}
+              className={() => mobileLinkClass(currentView === 'feedback')}
+            >
+              <span>Geri Bildirim</span>
+            </NavLink>
+          </div>
 
           <button
             type="button"

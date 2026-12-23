@@ -9,6 +9,7 @@ import {
   Download,
   LogOut,
   QrCode,
+  RefreshCw,
   ScanLine,
   Search,
   Trash2,
@@ -32,6 +33,9 @@ import {
   formatTurkishDate,
 } from '../../utils/membershipHelpers';
 import { exportRowsToCsv } from '../../utils/csvExport';
+import { syncGymOccupancyFromQrCheckInsAdmin } from '../../services/gymClassService';
+import { useAuth } from '../../contexts/AuthContext';
+import { notifyToast } from '../../utils/toast';
 import OccupancyGaugeCard from '../gym/OccupancyGaugeCard';
 
 interface QrCheckInAdminTabProps {
@@ -53,6 +57,7 @@ interface QrCheckInAdminTabProps {
     memberName: string,
     daysInactive: number | null
   ) => Promise<boolean>;
+  onOpenChurnTab?: () => void;
 }
 
 export default function QrCheckInAdminTab({
@@ -67,6 +72,7 @@ export default function QrCheckInAdminTab({
   onRecordCheckOut,
   onDeleteCheckIn,
   onSendInactivityReminder,
+  onOpenChurnTab,
 }: QrCheckInAdminTabProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language?.startsWith('en') ? 'en-US' : 'tr-TR';
@@ -76,11 +82,13 @@ export default function QrCheckInAdminTab({
   const [manualQrInput, setManualQrInput] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState('');
 
+  const { currentUser } = useAuth();
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [scanOutcome, setScanOutcome] = useState<QrScanOutcome | null>(null);
   const [scanError, setScanError] = useState('');
   const [remindedIds, setRemindedIds] = useState<Record<string, boolean>>({});
+  const [syncingOccupancy, setSyncingOccupancy] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -312,10 +320,58 @@ export default function QrCheckInAdminTab({
     );
   };
 
+  const handleSyncLiveOccupancy = async () => {
+    setSyncingOccupancy(true);
+    try {
+      const result = await syncGymOccupancyFromQrCheckInsAdmin({
+        checkIns,
+        maxCapacity: occupancy?.maxCapacity ?? 80,
+        peakHoursNote: occupancy?.peakHoursNote,
+        adminName:
+          currentUser?.displayName ||
+          currentUser?.email?.split('@')[0] ||
+          'Yönetici',
+      });
+      notifyToast.success(
+        `Canlı doluluk QR verilerinden eşitlendi: şu an ${result.currentCount} kişi aktif, bugün toplam ${result.todayQrCheckIns} QR giriş.`
+      );
+    } catch (error) {
+      notifyToast.error(
+        error instanceof Error
+          ? error.message
+          : 'Canlı doluluk QR verilerinden senkronize edilemedi.'
+      );
+    } finally {
+      setSyncingOccupancy(false);
+    }
+  };
+
   return (
     <div className="space-y-10">
       {occupancy && (
-        <OccupancyGaugeCard occupancy={occupancy} variant="compact" />
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[#94a3b8]">
+              QR giriş/çıkış kayıtları salon doluluğunu ve saatlik tahmini otomatik günceller.
+            </span>
+            <button
+              type="button"
+              disabled={syncingOccupancy || loading}
+              onClick={() => void handleSyncLiveOccupancy()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a1d20] border border-[#00ff66]/35 text-[#00ff66] hover:bg-[#00ff66]/10 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${syncingOccupancy ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {syncingOccupancy
+                  ? 'Senkronize ediliyor...'
+                  : "QR'dan Canlı Senkronize Et"}
+              </span>
+            </button>
+          </div>
+          <OccupancyGaugeCard occupancy={occupancy} variant="compact" />
+        </div>
       )}
 
       {/* Turnike / QR Okuyucu */}
@@ -751,6 +807,20 @@ export default function QrCheckInAdminTab({
               </p>
             </div>
           </div>
+
+          {onOpenChurnTab && (
+            <button
+              type="button"
+              onClick={onOpenChurnTab}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#00ff66]/12 text-[#00ff66] border border-[#00ff66]/35 hover:bg-[#00ff66]/20 transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>
+                14+ Gün Churn Analizi (
+                {inactiveMembers.filter((m) => m.daysInactive >= 14).length})
+              </span>
+            </button>
+          )}
         </div>
 
         {inactiveMembers.length === 0 ? (
@@ -762,14 +832,22 @@ export default function QrCheckInAdminTab({
             {inactiveMembers.map((row) => {
               const isSending = busyKey === `remind_${row.userId}`;
               const alreadySent = Boolean(remindedIds[row.userId]);
+              const isChurn14d = row.daysInactive >= 14;
               return (
                 <div
                   key={row.userId}
-                  className="p-3.5 rounded-lg bg-[#121416] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className={`p-3.5 rounded-lg bg-[#121416] border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isChurn14d ? 'border-red-500/35' : 'border-white/[0.08]'
+                  }`}
                 >
                   <div>
-                    <p className="text-xs font-bold text-[#e2e8f0]">
-                      {row.memberName}
+                    <p className="text-xs font-bold text-[#e2e8f0] flex flex-wrap items-center gap-2">
+                      <span>{row.memberName}</span>
+                      {isChurn14d && (
+                        <span className="text-[11px] font-semibold text-red-400">
+                          · 14+ Gün Churn Riski
+                        </span>
+                      )}
                     </p>
                     <p className="text-[11px] text-[#94a3b8] tabular-nums mt-0.5">
                       {row.packageName} ·{' '}

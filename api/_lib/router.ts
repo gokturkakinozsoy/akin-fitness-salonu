@@ -3,14 +3,19 @@ import usageStatusHandler from '../ai/usage-status';
 import generateRoutineHandler from '../ai/generate-routine';
 import nutritionAdviceHandler from '../ai/nutrition-advice';
 import formCoachHandler from '../ai/form-coach';
+import coachChatHandler from '../ai/coach-chat';
+import mealPhotoHandler from '../ai/meal-photo';
+import inbodyScanHandler from '../ai/inbody-scan';
 import appointmentNotificationHandler from '../notifications/appointment';
 import pushNotificationHandler from '../notifications/push';
+import pushConfigHandler from '../notifications/push-config';
 import nutritionBarcodeHandler from '../nutrition/barcode';
 import paymentProvidersHandler from '../payments/providers';
 import paymentCheckoutHandler from '../payments/checkout';
 import paymentVerifyHandler from '../payments/verify';
 import iyzicoCallbackHandler from '../payments/iyzico-callback';
 import paymentWebhookHandler from '../payments/webhook';
+import validateCouponHandler from '../payments/validate-coupon';
 
 export interface ApiRouteEntry {
   path: string;
@@ -40,12 +45,28 @@ export const API_ROUTES: ApiRouteEntry[] = [
     handler: (req, res) => formCoachHandler(req, res),
   },
   {
+    path: '/api/ai/coach-chat',
+    handler: (req, res) => coachChatHandler(req, res),
+  },
+  {
+    path: '/api/ai/meal-photo',
+    handler: (req, res) => mealPhotoHandler(req, res),
+  },
+  {
+    path: '/api/ai/inbody-scan',
+    handler: (req, res) => inbodyScanHandler(req, res),
+  },
+  {
     path: '/api/notifications/appointment',
     handler: (req, res) => appointmentNotificationHandler(req, res),
   },
   {
     path: '/api/notifications/push',
     handler: (req, res) => pushNotificationHandler(req, res),
+  },
+  {
+    path: '/api/notifications/push-config',
+    handler: (req, res) => pushConfigHandler(req, res),
   },
   {
     path: '/api/nutrition/barcode',
@@ -70,6 +91,10 @@ export const API_ROUTES: ApiRouteEntry[] = [
   {
     path: '/api/payments/webhook',
     handler: (req, res) => paymentWebhookHandler(req, res),
+  },
+  {
+    path: '/api/payments/validate-coupon',
+    handler: (req, res) => validateCouponHandler(req, res),
   },
 ];
 

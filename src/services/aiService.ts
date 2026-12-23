@@ -2,13 +2,19 @@ import type { User } from 'firebase/auth';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AiCoachChatReply,
+  AiCoachDeloadProposal,
+  AiCoachIntent,
   AiFormCoachInput,
   AiFormCoachResponse,
   AiHistoryContext,
   DailyQuota,
+  DailyWellnessReadiness,
   GeneratedWorkoutPlan,
   GoalId,
   LevelType,
+  RoutineCategory,
+  SharedRoutineDoc,
 } from '../types/fitness';
 import { extractWeekNumberFromTitle } from '../utils/progressiveOverload';
 
@@ -252,3 +258,171 @@ ${stepsText}
 
 📍 Akın Fitness Salonu Akıllı Antrenman Planı Rehberi`;
 }
+
+export interface AskAiCoachChatInput {
+  message: string;
+  intent: AiCoachIntent;
+  goal: GoalId;
+  level: LevelType;
+  profile?: {
+    weightKg?: number;
+    heightCm?: number;
+    weeklyDays?: number;
+  };
+  wellness?: DailyWellnessReadiness;
+  weeklyWorkoutSummary?: {
+    sessionsLast7Days: number;
+    totalMinutesLast7Days: number;
+    totalSetsLast7Days: number;
+    totalVolumeKgLast7Days: number;
+    weeklyStreak: number;
+    recentSessions: Array<{
+      date: string;
+      title: string;
+      category: RoutineCategory;
+      muscleGroup?: string;
+      sets: number;
+      weightKg: number;
+      durationMin: number;
+    }>;
+  };
+  nutritionSummary?: {
+    dailyCalorieTarget: number;
+    proteinTargetG: number;
+    carbsTargetG: number;
+    fatTargetG: number;
+    waterTargetMl: number;
+    todayCalories: number;
+    todayProteinG: number;
+    todayCarbsG: number;
+    todayFatG: number;
+    todayWaterMl: number;
+    weeklyAvgCalories: number;
+    weeklyAvgProteinG: number;
+    weeklyAvgWaterMl: number;
+    weeklyLoggedDays: number;
+    todayMealNames: string[];
+  };
+  activeRoutines?: Array<{
+    id: string;
+    title: string;
+    category: RoutineCategory;
+    durationMin: number;
+    targetDays: number;
+    steps: string[];
+  }>;
+  targetRoutineId?: string;
+  conversationHistory?: Array<{
+    role: 'user' | 'assistant';
+    text: string;
+  }>;
+}
+
+export async function askAiCoachChat(
+  user: User,
+  input: AskAiCoachChatInput
+): Promise<{
+  reply: AiCoachChatReply;
+  readinessScore?: number;
+  usage?: DailyQuota;
+}> {
+  const idToken = await user.getIdToken();
+  const response = await fetch('/api/ai/coach-chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(input),
+  });
+
+  const data = await response.json();
+
+  if (response.status === 401) {
+    throw new Error(
+      data.error || 'AI Koç sohbetini kullanabilmek için lütfen giriş yapın.'
+    );
+  }
+
+  if (response.status === 429) {
+    const isDailyLimit = data.code === 'DAILY_LIMIT_EXCEEDED';
+    throw new AiLimitReachedError(
+      data.error ||
+        'Yapay zekâ kullanım limitine ulaşıldı. Lütfen daha sonra tekrar deneyin.',
+      isDailyLimit
+    );
+  }
+
+  if (!response.ok || !data.reply) {
+    throw new Error(data.error || 'AI Koç yanıtı alınamadı.');
+  }
+
+  return {
+    reply: data.reply as AiCoachChatReply,
+    readinessScore:
+      typeof data.readinessScore === 'number' ? data.readinessScore : undefined,
+    usage: data.usage
+      ? {
+          dailyLimit: data.usage.dailyLimit ?? 20,
+          usedToday: data.usage.usedToday ?? 0,
+          remaining: data.usage.remaining ?? 0,
+          isLimitReached: (data.usage.remaining ?? 0) <= 0,
+          burstLimit: data.usage.burstLimit,
+          burstUsed: data.usage.burstUsed,
+          burstRemaining: data.usage.burstRemaining,
+        }
+      : undefined,
+  };
+}
+
+export async function saveDeloadProposalAsRoutine(
+  user: User,
+  proposal: AiCoachDeloadProposal,
+  sourceRoutine?: SharedRoutineDoc | null
+): Promise<string> {
+  const routineId = `deload_${Date.now()}`;
+  const docPath = `sharedRoutines/${routineId}`;
+  const authorName = user.displayName || user.email?.split('@')[0] || 'Üye';
+
+  const equipments =
+    sourceRoutine && sourceRoutine.equipments.length >= 2
+      ? sourceRoutine.equipments.slice(0, 15)
+      : ['Esneme ve Mobilite Matı', 'Dual Adjustable Pulley (Hafif Direnç)'];
+
+  const steps = proposal.adaptedSteps
+    .map((s) => String(s).trim().slice(0, 260))
+    .filter(Boolean)
+    .slice(0, 20);
+  if (steps.length < 2) {
+    steps.push('5-8 dakika hafif tempo ısınma ve eklem mobilitesi.');
+    steps.push('Kontrollü düşük yoğunluklu ana egzersizler ve esneme.');
+  }
+
+  const payload: Record<string, unknown> = {
+    userId: user.uid,
+    authorName: authorName.slice(0, 100),
+    title: proposal.adaptedTitle.trim().slice(0, 120) || 'Hafifletilmiş Toparlanma Planı',
+    durationMin: Math.max(15, Math.min(120, Math.round(proposal.recommendedDurationMin || 35))),
+    targetDays: sourceRoutine?.targetDays || 3,
+    category: sourceRoutine?.category || 'Esneklik',
+    equipments,
+    steps,
+    status: 'taslak',
+    likesCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (sourceRoutine?.goal) {
+    payload.goal = sourceRoutine.goal;
+  }
+
+  try {
+    await setDoc(doc(db, 'sharedRoutines', routineId), payload);
+    return routineId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, docPath);
+    throw err;
+  }
+}
+

@@ -95,6 +95,24 @@ export function GymStatusProvider({
           Number(data.maxCapacity) || DEFAULT_OCCUPANCY_MAX_CAPACITY
         ),
         peakHoursNote: data.peakHoursNote || DEFAULT_OCCUPANCY.peakHoursNote,
+        todayDate: data.todayDate,
+        todayQrCheckIns:
+          typeof data.todayQrCheckIns === 'number'
+            ? Math.max(0, data.todayQrCheckIns)
+            : undefined,
+        activeQrSessions:
+          typeof data.activeQrSessions === 'number'
+            ? Math.max(0, data.activeQrSessions)
+            : undefined,
+        hourlyCounts:
+          data.hourlyCounts && typeof data.hourlyCounts === 'object'
+            ? data.hourlyCounts
+            : undefined,
+        lastQrEventAt: data.lastQrEventAt,
+        sourceMode:
+          data.sourceMode === 'qr_live' || data.sourceMode === 'manual'
+            ? data.sourceMode
+            : undefined,
         updatedBy: data.updatedBy,
         updatedAt: data.updatedAt,
       };

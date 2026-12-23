@@ -54,10 +54,33 @@ export default async function handler(req: any, res: any) {
     purpose: payload.purpose,
     packageId: payload.packageId,
     pendingPaymentId: payload.pendingPaymentId,
+    couponCode: payload.couponCode,
+    pricingTier: payload.pricingTier,
+    referralCode: payload.referralCode,
+    autoRenew: payload.autoRenew,
+    installmentCount: payload.installmentCount,
+    isFirstMembership: payload.isFirstMembership,
   });
 
   if (!authItem.ok) {
     res.status(authItem.status).json({ error: authItem.error });
+    return;
+  }
+
+  // %100 hediye çeki indirimi ile 0 TL net tutar oluştuğunda yönlendirmeden doğrudan onay döner
+  if (authItem.item.amountTry === 0 && authItem.item.discountAmountTry > 0) {
+    const voucherTxId = `voucher_${Date.now()}_${authUser.uid.slice(0, 6)}`;
+    res.status(200).json({
+      mode: 'free_redemption',
+      provider: payload.provider,
+      providerTransactionId: voucherTxId,
+      amountTry: 0,
+      originalAmountTry: authItem.item.originalAmountTry,
+      discountAmountTry: authItem.item.discountAmountTry,
+      couponCode: authItem.item.couponCode,
+      pricingTier: authItem.item.pricingTier,
+      referralCodeUsed: authItem.item.referralCodeUsed,
+    });
     return;
   }
 
@@ -76,6 +99,10 @@ export default async function handler(req: any, res: any) {
         sessionId: session.sessionId,
         checkoutUrl: session.checkoutUrl,
         amountTry: authItem.item.amountTry,
+        originalAmountTry: authItem.item.originalAmountTry,
+        discountAmountTry: authItem.item.discountAmountTry,
+        autoRenew: authItem.item.autoRenew,
+        installmentCount: authItem.item.installmentCount,
       });
       return;
     }
@@ -98,6 +125,10 @@ export default async function handler(req: any, res: any) {
       token: form.token,
       checkoutUrl: form.checkoutUrl,
       amountTry: authItem.item.amountTry,
+      originalAmountTry: authItem.item.originalAmountTry,
+      discountAmountTry: authItem.item.discountAmountTry,
+      autoRenew: authItem.item.autoRenew,
+      installmentCount: authItem.item.installmentCount,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : '';

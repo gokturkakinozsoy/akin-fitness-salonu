@@ -256,15 +256,24 @@ export function useUpcomingReminderScheduler({
     return set;
   }, [classBookings]);
 
-  // 1) Yeni gelen onaylanmış randevu bildirimleri için anlık tarayıcı push uyarısı
+  // 1) Yeni gelen randevu onayı, yedek listesi kontenjan açılması ve antrenör mesajları için anlık push + toast uyarısı
   useEffect(() => {
-    if (!subscriptionsEnabled || !preferences.approvedAppointments || !currentUser) {
+    if (!currentUser) {
       return;
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
     for (const notif of notifications) {
-      if (notif.isRead || notif.type !== 'appointment_status') continue;
+      if (notif.isRead) continue;
+
+      const isAppointmentNotif = notif.type === 'appointment_status';
+      const isWaitlistNotif = notif.type === 'class_waitlist';
+      const isTrainerMessageNotif = notif.type === 'trainer_message';
+
+      if (!isAppointmentNotif && !isWaitlistNotif && !isTrainerMessageNotif) {
+        continue;
+      }
+
       const createdSec = notif.createdAt?.seconds ?? nowSec;
       if (nowSec - createdSec > 900) continue; // Son 15 dakika içindeki yeni güncellemeler
 
@@ -272,19 +281,46 @@ export function useUpcomingReminderScheduler({
       if (readDedupeSent(key)) continue;
       markDedupeSent(key);
 
-      void showLocalPushNotification({
-        title: notif.title,
-        body: notif.message,
-        tag: `notif_${notif.id}`,
-        url:
-          notif.actionView === 'my-workouts'
-            ? '/antrenmanlarim'
-            : notif.actionView === 'classes'
-            ? '/ders-programi'
-            : '/profil',
-      });
+      const targetUrl =
+        notif.actionView === 'my-workouts'
+          ? '/antrenmanlarim'
+          : notif.actionView === 'classes'
+          ? '/ders-programi'
+          : notif.actionView === 'trainer-panel'
+          ? '/antrenor-paneli'
+          : '/profil';
+
+      const shouldSendBrowserPush =
+        subscriptionsEnabled &&
+        ((isAppointmentNotif && preferences.approvedAppointments) ||
+          (isWaitlistNotif && preferences.upcomingClasses) ||
+          isTrainerMessageNotif);
+
+      if (shouldSendBrowserPush) {
+        void showLocalPushNotification({
+          title: notif.title,
+          body: notif.message,
+          tag: `notif_${notif.id}`,
+          url: targetUrl,
+        });
+      }
+
+      // Son 2 dakika içindeki yedek listesi ve canlı mesaj bildirimlerinde anlık ekran içi bildirim de göster
+      if (nowSec - createdSec <= 120) {
+        if (isWaitlistNotif) {
+          notifyToast.success(`${notif.title} — ${notif.message}`);
+        } else if (isTrainerMessageNotif) {
+          notifyToast.info(`${notif.senderName}: ${notif.message}`);
+        }
+      }
     }
-  }, [subscriptionsEnabled, preferences.approvedAppointments, currentUser, notifications]);
+  }, [
+    subscriptionsEnabled,
+    preferences.approvedAppointments,
+    preferences.upcomingClasses,
+    currentUser,
+    notifications,
+  ]);
 
   // 2) Onaylı randevu ve kayıtlı grup dersleri için 1 saat kala hatırlatma zamanlayıcısı
   useEffect(() => {

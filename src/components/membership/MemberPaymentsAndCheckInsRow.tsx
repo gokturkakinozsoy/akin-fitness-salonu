@@ -29,6 +29,7 @@ interface MemberPaymentsAndCheckInsRowProps {
   busyAction: boolean;
   onExportPaymentsCsv: () => void;
   onPayPendingAidat?: (paymentId: string) => Promise<void>;
+  onRecoverFailedPayment?: (payment: MembershipPaymentDoc) => void;
   onOpenReceipt?: (payment: MembershipPaymentDoc) => void;
 }
 
@@ -43,6 +44,7 @@ export default function MemberPaymentsAndCheckInsRow({
   busyAction,
   onExportPaymentsCsv,
   onPayPendingAidat,
+  onRecoverFailedPayment,
   onOpenReceipt,
 }: MemberPaymentsAndCheckInsRowProps) {
   const { t, i18n } = useTranslation();
@@ -138,8 +140,11 @@ export default function MemberPaymentsAndCheckInsRow({
               <tbody className="divide-y divide-white/[0.05]">
                 {payments.map((pay) => {
                   const effPayStatus = getEffectivePaymentStatus(pay, todayStr);
+                  const isFailed = pay.status === 'başarısız';
                   const isUnpaid =
-                    effPayStatus === 'beklemede' || effPayStatus === 'gecikmiş';
+                    !isFailed &&
+                    (effPayStatus === 'beklemede' || effPayStatus === 'gecikmiş');
+                  const displayStatus = isFailed ? 'başarısız' : effPayStatus;
                   return (
                     <tr key={pay.id}>
                       <td className="py-3 pr-3">
@@ -152,14 +157,30 @@ export default function MemberPaymentsAndCheckInsRow({
                             ? ` (${pay.paymentProvider === 'iyzico' ? 'iyzico' : 'Stripe'})`
                             : ''}
                           {pay.cardLast4 ? ` · •••• ${pay.cardLast4}` : ''}
+                          {pay.installmentCount && pay.installmentCount > 1
+                            ? ` · ${pay.installmentCount} Taksit`
+                            : ''}
+                          {pay.couponCode ? ` · Kupon: ${pay.couponCode}` : ''}
+                          {pay.pricingTier && pay.pricingTier !== 'standart'
+                            ? ` · ${
+                                pay.pricingTier === 'ogrenci'
+                                  ? 'Öğrenci'
+                                  : 'Kurumsal'
+                              }`
+                            : ''}
                         </p>
+                        {isFailed && pay.failureReason && (
+                          <p className="text-[11px] text-red-300 mt-0.5">
+                            {pay.failureReason}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 pr-3 text-[#94a3b8] tabular-nums whitespace-nowrap">
                         <p>
                           {formatTurkishDate(pay.periodStart)} —{' '}
                           {formatTurkishDate(pay.periodEnd)}
                         </p>
-                        {pay.dueDate && isUnpaid && (
+                        {pay.dueDate && (isUnpaid || isFailed) && (
                           <p className="text-[11px] text-amber-300">
                             {t('membership.dueDateLabel', {
                               date: formatTurkishDate(pay.dueDate),
@@ -169,15 +190,16 @@ export default function MemberPaymentsAndCheckInsRow({
                       </td>
                       <td className="py-3 pr-3 whitespace-nowrap">
                         <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
-                            effPayStatus === 'ödendi'
-                              ? 'bg-[#00ff66]/15 text-[#00ff66]'
-                              : effPayStatus === 'gecikmiş'
-                              ? 'bg-red-500/15 text-red-300'
-                              : 'bg-amber-500/15 text-amber-300'
+                          className={`text-[11px] font-semibold ${
+                            displayStatus === 'ödendi'
+                              ? 'text-[#00ff66]'
+                              : displayStatus === 'gecikmiş' ||
+                                displayStatus === 'başarısız'
+                              ? 'text-red-400'
+                              : 'text-amber-300'
                           }`}
                         >
-                          {effPayStatus}
+                          {displayStatus}
                         </span>
                       </td>
                       <td className="py-3 text-right whitespace-nowrap">
@@ -185,6 +207,21 @@ export default function MemberPaymentsAndCheckInsRow({
                           <span className="font-semibold text-[#00ff66] tabular-nums">
                             {formatCurrencyTry(pay.amountTry)}
                           </span>
+                          {pay.discountAmountTry && pay.discountAmountTry > 0 ? (
+                            <span className="text-[10px] text-[#94a3b8] tabular-nums">
+                              -{formatCurrencyTry(pay.discountAmountTry)} indirim
+                            </span>
+                          ) : null}
+                          {isFailed && onRecoverFailedPayment && (
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => onRecoverFailedPayment(pay)}
+                              className="px-2.5 py-1 rounded bg-red-500 text-white text-[11px] font-bold hover:bg-red-400 cursor-pointer disabled:opacity-50"
+                            >
+                              Ödemeyi Kurtar
+                            </button>
+                          )}
                           {isUnpaid && onPayPendingAidat && (
                             <button
                               type="button"
@@ -195,7 +232,7 @@ export default function MemberPaymentsAndCheckInsRow({
                               {t('membership.payDuesBtn')}
                             </button>
                           )}
-                          {effPayStatus === 'ödendi' && (
+                          {displayStatus === 'ödendi' && (
                             <button
                               type="button"
                               onClick={() => {

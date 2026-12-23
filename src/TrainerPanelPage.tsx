@@ -4,7 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Calendar,
+  CalendarClock,
   Dumbbell,
+  MessageCircle,
   MessageSquare,
   ShieldCheck,
   UserCheck,
@@ -12,12 +14,21 @@ import {
 } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
 import { useTrainerData } from './hooks/useTrainerData';
+import { useTrainerCoachingThreads } from './hooks/useCoachingChat';
 import TrainerMembersTab from './components/trainer/TrainerMembersTab';
 import TrainerProgramsTab from './components/trainer/TrainerProgramsTab';
 import TrainerFeedbackTab from './components/trainer/TrainerFeedbackTab';
 import TrainerAppointmentsTab from './components/trainer/TrainerAppointmentsTab';
+import TrainerShiftsAndPayrollTab from './components/trainer/TrainerShiftsAndPayrollTab';
+import CoachingChatPanel from './components/coaching/CoachingChatPanel';
 
-type TrainerTab = 'members' | 'programs' | 'feedback' | 'appointments';
+type TrainerTab =
+  | 'members'
+  | 'programs'
+  | 'feedback'
+  | 'appointments'
+  | 'chat'
+  | 'shifts-payroll';
 
 export default function TrainerPanelPage() {
   const { currentUser } = useAuth();
@@ -64,6 +75,11 @@ function TrainerPanelContent({ user }: { user: User }) {
     deleteAppointment,
     sendMemberReminder,
   } = useTrainerData(user, userRole, trainerDisplayName);
+
+  const { totalUnreadForTrainer, threadByMemberId } = useTrainerCoachingThreads(
+    user,
+    userRole === 'yonetici'
+  );
 
   return (
     <section className="py-10 sm:py-16 lg:py-20 flex-1">
@@ -126,6 +142,8 @@ function TrainerPanelContent({ user }: { user: User }) {
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               {activeAssignments.map((item) => {
                 const isSelected = item.memberId === selectedAssignment?.memberId;
+                const memberUnreadChat =
+                  threadByMemberId.get(item.memberId)?.unreadByTrainer ?? 0;
                 return (
                   <button
                     key={item.id}
@@ -141,6 +159,11 @@ function TrainerPanelContent({ user }: { user: User }) {
                       {(item.memberName || t('common.member')).charAt(0)}
                     </span>
                     <span>{item.memberName}</span>
+                    {memberUnreadChat > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-cyan-400/20 text-cyan-300 text-[10px] font-bold tabular-nums">
+                        {memberUnreadChat}
+                      </span>
+                    )}
                     {userRole === 'yonetici' && item.trainerName && (
                       <span className="text-[11px] font-normal text-[#94a3b8]">
                         · {item.trainerName}
@@ -246,6 +269,43 @@ function TrainerPanelContent({ user }: { user: User }) {
                 : appointments.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('chat')}
+            className={`px-4 py-2 min-h-[40px] text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'chat'
+                ? 'bg-[#00ff66] text-[#121416] border-[#00ff66]'
+                : 'bg-[#1a1d20] text-[#94a3b8] border-white/[0.08] hover:text-[#e2e8f0]'
+            }`}
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span>Canlı Sohbet</span>
+            {totalUnreadForTrainer > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded text-[11px] tabular-nums ${
+                  activeTab === 'chat'
+                    ? 'bg-[#121416]/15 text-[#121416]'
+                    : 'bg-cyan-400/20 text-cyan-300'
+                }`}
+              >
+                {totalUnreadForTrainer}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('shifts-payroll')}
+            className={`px-4 py-2 min-h-[40px] text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'shifts-payroll'
+                ? 'bg-[#00ff66] text-[#121416] border-[#00ff66]'
+                : 'bg-[#1a1d20] text-[#94a3b8] border-white/[0.08] hover:text-[#e2e8f0]'
+            }`}
+          >
+            <CalendarClock className="w-3.5 h-3.5" />
+            <span>Vardiyalarım & İzin</span>
+          </button>
         </div>
 
         {/* Sekme İçerikleri */}
@@ -286,7 +346,7 @@ function TrainerPanelContent({ user }: { user: User }) {
             onSaveFeedback={saveFeedback}
             onDeleteFeedback={deleteFeedback}
           />
-        ) : (
+        ) : activeTab === 'appointments' ? (
           <TrainerAppointmentsTab
             activeAssignments={activeAssignments}
             selectedMemberId={selectedAssignment?.memberId || selectedMemberId}
@@ -298,6 +358,33 @@ function TrainerPanelContent({ user }: { user: User }) {
             onUpdateAppointment={updateAppointment}
             onDeleteAppointment={deleteAppointment}
           />
+        ) : activeTab === 'shifts-payroll' ? (
+          <TrainerShiftsAndPayrollTab
+            user={user}
+            trainerName={resolvedTrainerName}
+          />
+        ) : selectedAssignment ? (
+          <CoachingChatPanel
+            currentUser={user}
+            memberId={selectedAssignment.memberId}
+            memberName={selectedAssignment.memberName}
+            trainerId={selectedAssignment.trainerId}
+            trainerName={selectedAssignment.trainerName || resolvedTrainerName}
+            viewerRole={userRole}
+            viewerName={resolvedTrainerName}
+            appointments={appointments.filter(
+              (a) => a.memberId === selectedAssignment.memberId
+            )}
+          />
+        ) : (
+          <div className="bg-[#1a1d20] border border-white/[0.08] rounded-xl p-8 text-center">
+            <p className="text-sm font-semibold text-[#e2e8f0]">
+              Sohbet başlatmak için yukarıdan bir üye seçin
+            </p>
+            <p className="text-xs text-[#94a3b8] mt-1">
+              Size atanan aktif üyelerle gerçek zamanlı mesajlaşabilir ve 1:1 randevularınızı takvime senkronize edebilirsiniz.
+            </p>
+          </div>
         )}
       </div>
     </section>

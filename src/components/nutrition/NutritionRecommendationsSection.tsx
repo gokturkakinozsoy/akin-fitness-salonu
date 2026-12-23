@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import type {
   AiNutritionAdvice,
   AiNutritionMealSuggestion,
+  DietaryFilterTag,
   DietaryPreference,
   GoalId,
 } from '../../types/fitness';
@@ -28,6 +29,8 @@ interface NutritionRecommendationsSectionProps {
   targets: MacroTargetsValues;
   weightKg: number;
   heightCm: number;
+  dietaryTags?: DietaryFilterTag[];
+  allergyNotes?: string;
   onAddMeal: (input: AddMealLogInput) => Promise<boolean>;
   onShowToast: (msg: string) => void;
 }
@@ -39,24 +42,57 @@ const GOAL_TAB_IDS: GoalId[] = [
   'form-koruma',
 ];
 
+function inferDietaryPreference(tags: DietaryFilterTag[]): DietaryPreference {
+  if (tags.includes('vegan') || tags.includes('vejetaryen')) return 'Vejetaryen';
+  if (tags.includes('yuksek-protein')) return 'Yüksek Protein';
+  return 'Dengeli';
+}
+
+function buildCombinedAllergyNote(
+  dietaryTags: DietaryFilterTag[],
+  allergyNotes: string
+): string {
+  return [
+    ...dietaryTags.filter((tag) =>
+      ['vegan', 'ketojenik', 'glutensiz', 'laktozsuz', 'kuruyemissiz', 'helal'].includes(tag)
+    ),
+    allergyNotes.trim(),
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 export default function NutritionRecommendationsSection({
   user,
   selectedDate,
   targets,
   weightKg,
   heightCm,
+  dietaryTags = [],
+  allergyNotes = '',
   onAddMeal,
   onShowToast,
 }: NutritionRecommendationsSectionProps) {
   const { t, i18n } = useTranslation();
   const [selectedGoalTab, setSelectedGoalTab] = useState<GoalId>(targets.goal);
-  const [dietaryPreference, setDietaryPreference] =
-    useState<DietaryPreference>('Dengeli');
-  const [allergyOrNote, setAllergyOrNote] = useState('');
+  const [dietaryPreference, setDietaryPreference] = useState<DietaryPreference>(
+    () => inferDietaryPreference(dietaryTags)
+  );
+  const [allergyOrNote, setAllergyOrNote] = useState(() =>
+    buildCombinedAllergyNote(dietaryTags, allergyNotes)
+  );
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
   const [aiAdvice, setAiAdvice] = useState<AiNutritionAdvice | null>(null);
   const [addedKey, setAddedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDietaryPreference(inferDietaryPreference(dietaryTags));
+    const combined = buildCombinedAllergyNote(dietaryTags, allergyNotes);
+    if (combined) {
+      setAllergyOrNote(combined);
+    }
+  }, [dietaryTags, allergyNotes]);
 
   const template = getGoalNutritionTemplate(selectedGoalTab, i18n.language);
 

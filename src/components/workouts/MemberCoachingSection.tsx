@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Plus, UserCheck, X } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import { CheckCircle2, MessageSquare, Plus, UserCheck, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type {
   SupportedTimezone,
@@ -13,8 +14,10 @@ import type { MemberRequestAppointmentInput } from '../../hooks/useMemberCoachin
 import CoachingAppointmentRequestForm from './coaching/CoachingAppointmentRequestForm';
 import CoachingProgramsAndNotes from './coaching/CoachingProgramsAndNotes';
 import CoachingFeedbackAndAppointments from './coaching/CoachingFeedbackAndAppointments';
+import CoachingChatPanel from '../coaching/CoachingChatPanel';
 
 interface MemberCoachingSectionProps {
+  currentUser?: User | null;
   assignment: TrainerAssignmentDoc | null;
   programs: TrainerProgramDoc[];
   feedbacks: TrainerFeedbackDoc[];
@@ -44,6 +47,7 @@ interface MemberCoachingSectionProps {
 }
 
 export default function MemberCoachingSection({
+  currentUser = null,
   assignment,
   programs,
   feedbacks,
@@ -64,6 +68,7 @@ export default function MemberCoachingSection({
     ? 'en-US'
     : 'tr-TR';
   const [showRequestForm, setShowRequestForm] = useState(false);
+  const [showLiveChat, setShowLiveChat] = useState(true);
   const [requestSuccess, setRequestSuccess] = useState('');
 
   if (loading) {
@@ -131,26 +136,38 @@ export default function MemberCoachingSection({
         </div>
 
         {assignment?.status === 'aktif' && (
-          <button
-            type="button"
-            onClick={() => {
-              setShowRequestForm((prev) => !prev);
-              setRequestSuccess('');
-            }}
-            className="px-4 py-2 rounded-lg bg-[#00ff66] text-[#121416] text-xs font-semibold hover:bg-[#10b981] transition-colors inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
-          >
-            {showRequestForm ? (
-              <>
-                <X className="w-3.5 h-3.5" />
-                <span>{t('workouts.coaching.hideRequest')}</span>
-              </>
-            ) : (
-              <>
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t('workouts.coaching.requestAptBtn')}</span>
-              </>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {currentUser && (
+              <button
+                type="button"
+                onClick={() => setShowLiveChat((prev) => !prev)}
+                className="px-3.5 py-2 rounded-lg bg-[#121416] border border-cyan-400/35 text-cyan-300 text-xs font-semibold hover:border-cyan-300 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>{showLiveChat ? 'Sohbeti Gizle' : 'Antrenörle Sohbet'}</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowRequestForm((prev) => !prev);
+                setRequestSuccess('');
+              }}
+              className="px-4 py-2 rounded-lg bg-[#00ff66] text-[#121416] text-xs font-semibold hover:bg-[#10b981] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {showRequestForm ? (
+                <>
+                  <X className="w-3.5 h-3.5" />
+                  <span>{t('workouts.coaching.hideRequest')}</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('workouts.coaching.requestAptBtn')}</span>
+                </>
+              )}
+            </button>
+          </div>
         )}
       </div>
 
@@ -206,6 +223,30 @@ export default function MemberCoachingSection({
         onCancelAppointment={onCancelAppointment}
         onRescheduleAppointment={onRescheduleAppointment}
       />
+
+      {showLiveChat && currentUser && assignment?.status === 'aktif' && (
+        <CoachingChatPanel
+          currentUser={currentUser}
+          memberId={assignment.memberId}
+          memberName={
+            assignment.memberName ||
+            currentUser.displayName ||
+            currentUser.email?.split('@')[0] ||
+            'Üye'
+          }
+          trainerId={assignment.trainerId}
+          trainerName={assignment.trainerName}
+          viewerRole="kullanici"
+          viewerName={
+            assignment.memberName ||
+            currentUser.displayName ||
+            currentUser.email?.split('@')[0] ||
+            'Üye'
+          }
+          appointments={appointments}
+          compact
+        />
+      )}
     </div>
   );
 }
