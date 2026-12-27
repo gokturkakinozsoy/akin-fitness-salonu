@@ -1,8 +1,15 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   installFirebaseAuthMocks,
   signInThroughUi,
 } from './helpers/mockFirebaseAuth';
+
+async function closeWorkoutSummary(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Antrenman Özet Kartı' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+}
 
 test.describe('Kritik Kullanıcı Akışları E2E', () => {
   test('giriş akışı: korumalı rota yönlendirmesi, doğrulama, hatalı şifre ve başarılı oturum açma', async ({
@@ -537,9 +544,10 @@ test.describe('Kritik Kullanıcı Akışları E2E', () => {
     await expect(
       page.getByText(/1 antrenman kaydı çevrimdışı kuyrukta bekliyor/i)
     ).toBeVisible();
+    await closeWorkoutSummary(page);
 
     // 2. Çevrimdışı vücut kilo ölçümü ekle
-    await page.getByRole('button', { name: 'Ölçüm Ekle' }).click();
+    await page.getByRole('button', { name: 'Ölçüm Ekle', exact: true }).click();
     await page.locator('#weight-kg-input').fill('79.4');
     await page.getByRole('button', { name: 'Ölçümü Kaydet' }).click();
 
@@ -672,6 +680,7 @@ test.describe('Kritik Kullanıcı Akışları E2E', () => {
       .getByRole('button', { name: 'İlerleme Kaydını Kaydet' })
       .click();
     await expect(page.getByText('Göğüs Günü 1').first()).toBeVisible();
+    await closeWorkoutSummary(page);
 
     await addLogBtn.click();
     await page.locator('#log-title').fill('Göğüs Günü 2');
@@ -683,6 +692,7 @@ test.describe('Kritik Kullanıcı Akışları E2E', () => {
       .getByRole('button', { name: 'İlerleme Kaydını Kaydet' })
       .click();
     await expect(page.getByText('Göğüs Günü 2').first()).toBeVisible();
+    await closeWorkoutSummary(page);
 
     // Zaman içi değişim grafiğinde klavye odak + ArrowLeft ile floating tooltip'i doğrula
     const trendChart = page

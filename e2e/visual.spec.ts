@@ -7,13 +7,26 @@ async function waitForVisualStability(page: Page) {
   });
   await page.evaluate(async () => {
     await document.fonts.ready;
-    const images = Array.from(document.images);
+    const images = Array.from(document.images).filter((img) => {
+      const rect = img.getBoundingClientRect();
+      return (
+        rect.bottom > 0 &&
+        rect.top < window.innerHeight &&
+        rect.right > 0 &&
+        rect.left < window.innerWidth
+      );
+    });
     await Promise.all(
       images.map((img) => {
         if (img.complete) return Promise.resolve();
         return new Promise<void>((resolve) => {
-          img.addEventListener('load', () => resolve(), { once: true });
-          img.addEventListener('error', () => resolve(), { once: true });
+          const timeoutId = window.setTimeout(finish, 5000);
+          function finish() {
+            window.clearTimeout(timeoutId);
+            resolve();
+          }
+          img.addEventListener('load', finish, { once: true });
+          img.addEventListener('error', finish, { once: true });
         });
       })
     );
