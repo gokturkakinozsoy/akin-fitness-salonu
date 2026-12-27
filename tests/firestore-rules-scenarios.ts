@@ -112,7 +112,7 @@ const scenarios: Array<{ name: string; run: () => void }> = [
       for (const expected of rulePaths) {
         assert(rulesText.includes(expected), `Missing rule block: ${expected}`);
       }
-      assert(Object.keys(blueprintJson.firestore).length === 55);
+      assert(Object.keys(blueprintJson.firestore).length === 58);
     },
   },
 
@@ -689,15 +689,23 @@ const scenarios: Array<{ name: string; run: () => void }> = [
     name: '[PushNotifications] Web Push abonelikleri yalnızca sahip tarafından yazılabilir ve token boyutu sınırlandırılır',
     run: () => {
       const pushFn = extractMatchBlock(rulesText, /function isValidPushSubscription/);
-      assert(pushFn.includes("data.channelMode in ['fcm', 'browser']"));
-      assert(pushFn.includes('data.fcmToken.size() <= 512'));
+      assert(pushFn.includes("data.channelMode in ['webpush', 'fcm', 'apns', 'browser']"));
+      assert(pushFn.includes("optStr(data, 'fcmToken', 512)"));
       assert(pushFn.includes('data.minutesBefore >= 15 && data.minutesBefore <= 120'));
       assert(pushFn.includes('data.updatedAt == request.time'));
 
       const pushBlock = extractMatchBlock(rulesText, /match \/pushSubscriptions\/\{deviceId\}/);
-      assert(pushBlock.includes('allow get: if (isOwner(userId) || isAdmin())'));
+      assert(
+        pushBlock.includes(
+          'allow get: if (isOwner(userId) || isAdmin() || isAssignedTrainerFor(userId))'
+        )
+      );
       assert(pushBlock.includes('allow create, update: if isOwner(userId)'));
-      assert(pushBlock.includes('allow delete: if isOwner(userId)'));
+      assert(
+        pushBlock.includes(
+          'allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(deviceId)'
+        )
+      );
       assert(pushBlock.includes('isValidPushSubscription(incoming(), userId, deviceId)'));
     },
   },
@@ -837,7 +845,7 @@ const scenarios: Array<{ name: string; run: () => void }> = [
       const targetFn = extractMatchBlock(rulesText, /function isValidNutritionTarget/);
       assert(targetFn.includes("'dietaryTags'"));
       assert(targetFn.includes("data.dietaryTags.hasOnly(['vegan', 'vejetaryen', 'glutensiz', 'laktozsuz', 'kuruyemissiz', 'ketojenik', 'yuksek-protein', 'helal'])"));
-      assert(targetFn.includes('data.waterReminderIntervalMin >= 30 && data.waterReminderIntervalMin <= 240'));
+      assert(targetFn.includes("optInt(data, 'waterReminderIntervalMin', 30, 240)"));
     },
   },
   {

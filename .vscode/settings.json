@@ -1,0 +1,40 @@
+{
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.enablePromptUseWorkspaceTsdk": true,
+  "typescript.preferences.importModuleSpecifier": "non-relative",
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "editor.tabSize": 2,
+  "editor.codeActionsOnSave": {
+    "source.fixAll.eslint": "explicit"
+  },
+  "files.eol": "\n",
+  "files.encoding": "utf8",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "files.associations": {
+    "*.css": "tailwindcss",
+    "firestore.rules": "firestore"
+  },
+  "eslint.validate": ["javascript", "typescript", "typescriptreact", "firestore"],
+  "tailwindCSS.experimental.classRegex": [
+    ["clsx\\(([^)]*)\\)", "(?:'|\"|`)([^']*)(?:'|\"|`)"]
+  ],
+  "vitest.maximumConfigs": 5,
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/dist-server": true,
+    "**/dev-dist": true,
+    "**/test-results": true,
+    "**/playwright-report": true,
+    "bun.lock": true
+  },
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/dist/**": true,
+    "**/dist-server/**": true,
+    "**/dev-dist/**": true
+  },
+  "terminal.integrated.defaultProfile.windows": "PowerShell"
+}

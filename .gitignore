@@ -1,7 +1,12 @@
 node_modules/
 build/
 dist/
+dist-server/
+dev-dist/
 coverage/
+test-results/
+playwright-report/
+.aistudio/
 .DS_Store
 *.log
 .env*
