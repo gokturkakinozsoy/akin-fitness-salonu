@@ -40,7 +40,7 @@ Akın Fitness Salonu için geliştirilmiş tam kapsamlı spor salonu yönetim ve
 - Node.js **24.12+** (önerilen: **26**)
 - npm **10+**
 - Firebase CLI (`npm install -g firebase-tools`) — kuralları ve indeksleri dağıtmak veya Firestore Emulator testlerini çalıştırmak için
-- Java **21+** — yalnızca yerel `@firebase/rules-unit-testing` Firestore Emulator testleri için
+- Java **25+** — yalnızca yerel `@firebase/rules-unit-testing` Firestore Emulator testleri için
 
 ### 2. Bağımlılıkların Kurulumu
 
