@@ -24,8 +24,7 @@ export interface ApiRouteEntry {
 
 /**
  * Tek kaynak API rota manifestosu.
- * Vercel prod ortamında /api/* dosya tabanlı serverless olarak çalışırken,
- * yerel geliştirme ve AI Studio önizleme sunucusu (server.ts) aynı handler'ları buradan bağlar.
+ * Express sunucusu (server.ts) hem geliştirme hem üretim ortamında tüm /api/* handler'larını buradan bağlar.
  */
 export const API_ROUTES: ApiRouteEntry[] = [
   {

@@ -59,7 +59,7 @@ export function createGeminiClient(): GoogleGenAI {
     apiKey,
     httpOptions: {
       headers: {
-        'User-Agent': 'aistudio-build',
+        'User-Agent': 'akin-fitness-salonu',
       },
     },
   });

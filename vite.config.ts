@@ -81,7 +81,7 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/__/, /^\/_aistudio/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__/],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,

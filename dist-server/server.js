@@ -55,7 +55,7 @@ function createGeminiClient() {
     apiKey,
     httpOptions: {
       headers: {
-        "User-Agent": "aistudio-build"
+        "User-Agent": "akin-fitness-salonu"
       }
     }
   });
@@ -6075,7 +6075,7 @@ var PRODUCTION_CSP = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
-  "frame-ancestors 'self' https://aistudio.google.com https://*.ai.studio"
+  "frame-ancestors 'self'"
 ].join("; ");
 function resolveRequestOrigin(req) {
   const host = req.get("host");
@@ -6093,6 +6093,7 @@ async function startServer() {
       "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
     );
     if (isProduction) {
+      res.setHeader("X-Frame-Options", "SAMEORIGIN");
       res.setHeader("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
       res.setHeader("Content-Security-Policy", PRODUCTION_CSP);
     }

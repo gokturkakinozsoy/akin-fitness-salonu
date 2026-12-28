@@ -1,7 +1,7 @@
 /**
  * Akın Fitness Salonu — Firebase Cloud Functions v2 Tetikleyicileri (Blaze Plan Opsiyonel)
  *
- * AI Studio Starter Tier ortamında bildirimler doğrudan `/api/notifications/appointment`
+ * Standart sunucu ortamında bildirimler doğrudan `/api/notifications/appointment`
  * uç noktası üzerinden Resend ve Twilio'ya iletilir. Firebase Blaze planına geçildiğinde
  * bu dosya `firebase deploy --only functions` ile arka plan tetikleyicisi olarak devreye alınabilir.
  */

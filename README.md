@@ -10,7 +10,7 @@ Akın Fitness Salonu için geliştirilmiş tam kapsamlı spor salonu yönetim ve
 - **Yönlendirme & Veri Yönetimi:** `react-router-dom` (gerçek URL rotaları ve `/rutin/:id` derin bağlantıları), `@tanstack/react-query`
 - **Formlar & Doğrulama:** `react-hook-form`, `@hookform/resolvers/zod`, paylaşılan `zod` şemaları (`shared/schemas/workoutSchemas.ts`)
 - **Veritabanı & Kimlik Doğrulama:** Firebase Authentication + Cloud Firestore (`firestore.rules` ile rol bazlı erişim kontrolü; roller `/userRoles/{uid}` ve `/admins/{uid}` koleksiyonlarında profilden izole tutulur)
-- **Sunucu & API:** Express (`server.ts` -> `dist-server/server.js`) — `api/` klasöründeki handler'lar `api/_lib/router.ts` ile tek merkezden bağlanır; Google AI Studio (Cloud Run) üzerinde yayınlanır
+- **Sunucu & API:** Express (`server.ts` -> `dist-server/server.js`) — `api/` klasöründeki handler'lar `api/_lib/router.ts` ile tek merkezden bağlanır
 - **Yapay Zekâ Güvenlik Katmanı:** `@google/genai`, ortam değişkeni tabanlı model (`GEMINI_MODEL`), atomik günlük/anlık kota kontrolü, sakatlık kısıtlarına karşı belirlenimci güvenlik filtresi ve tıbbi tavsiye uyarısı
 - **Hata İzleme & Hız Sınırı:** `@sentry/react` + sunucu Sentry raporlayıcısı (`api/_lib/sentry.ts`), yapılandırılmış AI olay günlüğü (`api/_lib/aiLogger.ts`), Upstash Redis dağıtık IP hız sınırı
 - **PWA, Çevrimdışı Senkron, SEO, Erişilebilirlik & Çoklu Dil:** `vite-plugin-pwa` (Workbox çevrimdışı önbellek ve Firestore IndexedDB kalıcılığı + yerel antrenman kuyruğu), `i18next` (`TR` / `EN`), `sonner` toast bildirimleri, modal odak tuzağı / `Esc` desteği, `sitemap.xml`, `robots.txt`, `og-image.png`, rota bazlı HTML meta enjeksiyonu (`shared/seo/routeMeta.ts`) ve Schema.org `ExerciseGym` JSON-LD
@@ -58,7 +58,7 @@ cp .env.example .env
 
 | Değişken | Zorunlu mu? | Açıklama |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | AI özellikleri için evet | Google AI Studio / Google Cloud Gemini API anahtarı (yalnızca sunucuda okunur) |
+| `GEMINI_API_KEY` | AI özellikleri için evet | Gemini API anahtarı (yalnızca sunucuda okunur) |
 | `GEMINI_MODEL` | Hayır | Kullanılacak Gemini model adı (varsayılan: `gemini-4-hydrogen`) |
 | `UPSTASH_REDIS_REST_URL` | Önerilen (Prod) | Upstash Redis REST URL'i (serverless örnekler arası paylaşılan IP hız sınırı) |
 | `UPSTASH_REDIS_REST_TOKEN` | Önerilen (Prod) | Upstash Redis REST token'ı (`KV_REST_API_URL` / `KV_REST_API_TOKEN` de desteklenir) |
@@ -108,24 +108,19 @@ firebase deploy --only firestore:rules,firestore:indexes
 
 ---
 
-## Üretim Derlemesi ve Dağıtım (Google AI Studio)
-
-Uygulama Google AI Studio üzerinde yayınlanır: **https://akin-fitness-salonu.ai.studio**
+## Üretim Derlemesi ve Dağıtım (Node.js)
 
 ### 1. Dağıtık Hız Sınırı (Upstash Redis — isteğe bağlı)
 
 IP bazlı hız sınırının (`checkIpBurstLimit`) birden fazla sunucu örneği arasında tutarlı çalışması için Upstash Redis veritabanı oluşturup `UPSTASH_REDIS_REST_URL` ve `UPSTASH_REDIS_REST_TOKEN` (veya `KV_REST_API_URL` / `KV_REST_API_TOKEN`) değişkenlerini tanımlayın. Tanımlanmadığında sistem yerel bellek yedeklemesine düşer.
 
-### 2. Google AI Studio Üzerinde Yayınlama
+### 2. Güvenlik Başlıkları
 
-1. Projeyi AI Studio **Build** modunda açın (GitHub senkronizasyonu ile bu depoyu bağlayabilirsiniz).
-2. **Publish / Deploy** panelinden `akin-fitness-salonu` alt alan adını seçin → `https://akin-fitness-salonu.ai.studio`.
-3. AI Studio gizli anahtarlarına (Secrets) `GEMINI_API_KEY`, `GEMINI_MODEL`, `APP_URL=https://akin-fitness-salonu.ai.studio` ve kullandığınız diğer değişkenleri (Upstash, Sentry, Resend, Stripe/iyzico vb.) ekleyin.
-4. Firebase Console → Authentication → Settings → **Authorized domains** listesine `akin-fitness-salonu.ai.studio` ekleyin.
+Üretimde Express sunucusu (`server.ts`) şu güvenlik başlıklarını otomatik uygular:
+- `Content-Security-Policy` (Firebase, Google reCAPTCHA, YouTube video rehberleri ve Sentry izinleriyle; `frame-ancestors 'self'`)
+- `X-Frame-Options: SAMEORIGIN`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` (`camera=(self)`)
 
-Üretimde Express sunucusu (`server.ts`) şu güvenlik başlıklarını uygular:
-- `Content-Security-Policy` (Firebase, Google reCAPTCHA, YouTube video rehberleri ve Sentry izinleriyle; `frame-ancestors` yalnızca AI Studio)
-- `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` (`camera=(self)`)
+Dağıtım yaparken kullandığınız alan adını `APP_URL` ortam değişkenine ve Firebase Console → Authentication → Settings → **Authorized domains** listesine ekleyin.
 
 ### 3. Bağımsız Node.js Üretim Derlemesi ve Çalıştırma
 

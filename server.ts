@@ -38,7 +38,7 @@ const PRODUCTION_CSP = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
-  "frame-ancestors 'self' https://aistudio.google.com https://*.ai.studio",
+  "frame-ancestors 'self'",
 ].join('; ');
 
 function resolveRequestOrigin(req: express.Request): string {
@@ -52,8 +52,7 @@ function resolveRequestOrigin(req: express.Request): string {
 async function startServer() {
   const app = express();
 
-  // Ortak güvenlik başlıkları (Google AI Studio barındırma: https://akin-fitness-salonu.ai.studio)
-  // X-Frame-Options kullanılmaz; AI Studio önizleme iframe'i için frame-ancestors ile sınırlandırılır.
+  // Ortak güvenlik başlıkları
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -62,6 +61,7 @@ async function startServer() {
       'camera=(self), microphone=(), geolocation=(), payment=(), usb=()'
     );
     if (isProduction) {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
       res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
       res.setHeader('Content-Security-Policy', PRODUCTION_CSP);
     }

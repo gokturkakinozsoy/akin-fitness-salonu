@@ -6,7 +6,6 @@ dev-dist/
 coverage/
 test-results/
 playwright-report/
-.aistudio/
 .DS_Store
 *.log
 .env*
