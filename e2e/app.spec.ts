@@ -24,6 +24,11 @@ test.describe('Akın Fitness Salonu E2E Akışları', () => {
     await expect(page).toHaveURL(/\/kesfet$/);
 
     await page.goto('/bilinmeyen-bir-sayfa');
+    await expect(page).toHaveURL(/\/bilinmeyen-bir-sayfa$/);
+    await expect(
+      page.getByRole('heading', { name: 'Aradığınız sayfa bulunamadı' })
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'Ana Sayfaya Dön' }).click();
     await expect(page).toHaveURL(/\/$/);
   });
 
