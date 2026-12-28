@@ -346,8 +346,8 @@ export default function EquipmentGuideSection() {
           </div>
 
           <div className="mb-6 p-3.5 rounded-2xl bg-[#121416]/75 border border-white/[0.08] flex flex-col gap-3">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="relative flex-1 md:max-w-sm">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative w-full lg:w-72 lg:shrink-0 xl:w-80">
                 <Search className="w-4 h-4 text-[#94a3b8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"

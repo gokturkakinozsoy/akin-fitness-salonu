@@ -6153,6 +6153,43 @@ async function startServer() {
       },
       appType: "custom"
     });
+    app.get("/manifest.webmanifest", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      res.type("application/manifest+json; charset=utf-8").send({
+        id: "/",
+        name: "Ak\u0131n Fitness Salonu",
+        short_name: "Ak\u0131n Fitness",
+        description: "Ak\u0131ll\u0131 ekipman rehberi, \xE7evrimd\u0131\u015F\u0131 antrenman kayd\u0131, beslenme takibi ve QR \xFCyelik sistemi.",
+        start_url: "/",
+        scope: "/",
+        display: "standalone",
+        orientation: "portrait-primary",
+        theme_color: "#121416",
+        background_color: "#121416",
+        lang: "tr",
+        categories: ["fitness", "health", "sports"],
+        icons: [
+          {
+            src: "/pwa-192x192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any"
+          },
+          {
+            src: "/pwa-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any"
+          },
+          {
+            src: "/pwa-maskable-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable"
+          }
+        ]
+      });
+    });
     app.get(["/dev-sw.js", "/sw.js"], (_req, res) => {
       res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.setHeader("Pragma", "no-cache");

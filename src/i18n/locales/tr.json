@@ -383,7 +383,26 @@
     "preRegister": "Ön Kayıt Ol",
     "copyright": "© 2026 Akın Fitness Salonu. Tüm hakları saklıdır.",
     "kvkkPage": "KVKK Aydınlatma Metni & Veri Hakları",
-    "kvkkSummary": "Hızlı KVKK Özeti"
+    "kvkkSummary": "Hızlı KVKK Özeti",
+    "contentAndTour": "İçerik, Tur & Üye Sesi",
+    "blog": "Blog (Beslenme & Antrenman)",
+    "virtualTour": "360° İnteraktif Sanal Tur",
+    "gallery": "Salon Galerisi",
+    "faqFull": "Sıkça Sorulan Sorular (SSS)",
+    "feedback": "Şikâyet, Öneri & NPS Kutusu",
+    "istanbulGuides": "İstanbul Bölge Rehberleri",
+    "guideKadikoy": "Kadıköy Fitness Salonu",
+    "guideBagdat": "Bağdat Caddesi Spor Salonu",
+    "guideAtasehir": "Ataşehir Fitness Salonu",
+    "guideUskudar": "Üsküdar & Acıbadem Fitness",
+    "guideBesiktas": "Beşiktaş – Kadıköy Spor Salonu"
+  },
+  "notFound": {
+    "code": "Hata 404",
+    "title": "Aradığınız sayfa bulunamadı",
+    "description": "Bağlantı taşınmış, kaldırılmış veya yanlış yazılmış olabilir. Ana sayfaya dönebilir ya da antrenman rotalarını keşfedebilirsiniz.",
+    "homeButton": "Ana Sayfaya Dön",
+    "exploreButton": "Rutinleri Keşfet"
   },
   "network": {
     "reconnected": "İnternet bağlantınız yeniden sağlandı. Veriler güncel olarak eşitleniyor.",

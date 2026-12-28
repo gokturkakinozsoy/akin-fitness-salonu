@@ -383,7 +383,26 @@
     "preRegister": "Pre-Register",
     "copyright": "© 2026 Akın Fitness Gym. All rights reserved.",
     "kvkkPage": "Privacy Notice & Data Rights (KVKK)",
-    "kvkkSummary": "Quick Privacy Summary"
+    "kvkkSummary": "Quick Privacy Summary",
+    "contentAndTour": "Content, Tour & Feedback",
+    "blog": "Blog (Nutrition & Training)",
+    "virtualTour": "360° Interactive Virtual Tour",
+    "gallery": "Gym Gallery",
+    "faqFull": "Frequently Asked Questions (FAQ)",
+    "feedback": "Feedback, Ideas & NPS Box",
+    "istanbulGuides": "Istanbul District Guides",
+    "guideKadikoy": "Kadıköy Fitness Gym",
+    "guideBagdat": "Bağdat Street Gym",
+    "guideAtasehir": "Ataşehir Fitness Gym",
+    "guideUskudar": "Üsküdar & Acıbadem Fitness",
+    "guideBesiktas": "Beşiktaş – Kadıköy Gym"
+  },
+  "notFound": {
+    "code": "Error 404",
+    "title": "Page not found",
+    "description": "This link may have been moved, removed, or mistyped. You can return to the home page or explore community workout routines.",
+    "homeButton": "Back to Home",
+    "exploreButton": "Explore Routines"
   },
   "network": {
     "reconnected": "Internet connection restored. Syncing your latest gym logs.",

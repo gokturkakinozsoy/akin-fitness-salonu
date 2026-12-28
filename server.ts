@@ -132,6 +132,46 @@ async function startServer() {
       appType: 'custom',
     });
 
+    // Geliştirme modunda VitePWA kapalı olduğundan manifest.webmanifest JSON olarak sunulur
+    app.get('/manifest.webmanifest', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.type('application/manifest+json; charset=utf-8').send({
+        id: '/',
+        name: 'Akın Fitness Salonu',
+        short_name: 'Akın Fitness',
+        description:
+          'Akıllı ekipman rehberi, çevrimdışı antrenman kaydı, beslenme takibi ve QR üyelik sistemi.',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        orientation: 'portrait-primary',
+        theme_color: '#121416',
+        background_color: '#121416',
+        lang: 'tr',
+        categories: ['fitness', 'health', 'sports'],
+        icons: [
+          {
+            src: '/pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa-maskable-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+      });
+    });
+
     // Önizleme tarayıcılarında önceden önbelleğe alınmış eski SW kayıtlarını otomatik temizle
     app.get(['/dev-sw.js', '/sw.js'], (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

@@ -31,6 +31,7 @@ import EquipmentGuideSection from './components/landing/EquipmentGuideSection';
 import SalonExperienceSection from './components/landing/SalonExperienceSection';
 import ContentAndTourPreviewSection from './components/landing/ContentAndTourPreviewSection';
 import FaqSection from './components/landing/FaqSection';
+import NotFoundPage from './pages/NotFoundPage';
 
 const LoginPage = lazy(routeLoaders.login);
 const RegisterPage = lazy(routeLoaders.register);
@@ -81,6 +82,7 @@ function AppShell() {
   const { membershipData, isAiModalOpen } = useGymStatus();
 
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const [nearFooterBottom, setNearFooterBottom] = useState(false);
   const [dismissedReminder, setDismissedReminder] = useState(false);
 
   useEffect(() => {
@@ -88,7 +90,14 @@ function AppShell() {
   }, [location.pathname]);
 
   useEffect(() => {
-    const handleScroll = () => setShowScrollTop(window.scrollY > 450);
+    const handleScroll = () => {
+      setShowScrollTop(window.scrollY > 450);
+      const remaining =
+        document.documentElement.scrollHeight -
+        (window.scrollY + window.innerHeight);
+      setNearFooterBottom(remaining < 96);
+    };
+    handleScroll();
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
@@ -260,7 +269,7 @@ function AppShell() {
               path="/antrenor-paneli"
               element={<Navigate to="/antrenor" replace />}
             />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>
       </div>
@@ -279,7 +288,11 @@ function AppShell() {
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           aria-label={t('common.scrollTop')}
-          className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-40 p-3 rounded-full bg-[#1a1d20]/90 border border-white/20 text-[#00ff66] shadow-2xl backdrop-blur hover:bg-[#00ff66] hover:text-[#121416] transition-all cursor-pointer animate-in fade-in"
+          className={`fixed right-4 md:right-6 z-40 p-3 rounded-full bg-[#1a1d20]/90 border border-white/20 text-[#00ff66] shadow-2xl backdrop-blur hover:bg-[#00ff66] hover:text-[#121416] transition-all cursor-pointer animate-in fade-in ${
+            nearFooterBottom
+              ? 'bottom-28 md:bottom-20'
+              : 'bottom-20 md:bottom-6'
+          }`}
         >
           <ArrowUp className="w-5 h-5" />
         </button>

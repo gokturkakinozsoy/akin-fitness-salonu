@@ -42,7 +42,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigate('/kesfet')}
                   {...getPrefetchHandlers('explore')}
-                  className="hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('footer.exploreRoutines')}
                 </button>
@@ -52,7 +52,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigate('/ders-programi')}
                   {...getPrefetchHandlers('classes')}
-                  className="hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('footer.classes')}
                 </button>
@@ -62,7 +62,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigate('/uyelik')}
                   {...getPrefetchHandlers('membership')}
-                  className="hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('footer.membershipQr')}
                 </button>
@@ -72,7 +72,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigate('/beslenme')}
                   {...getPrefetchHandlers('nutrition')}
-                  className="hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('nav.nutrition')}
                 </button>
@@ -82,7 +82,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigateToPreRegister()}
                   {...getPrefetchHandlers('pre-register')}
-                  className="hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('footer.preRegister')}
                 </button>
@@ -93,7 +93,7 @@ export default function Footer() {
           {/* Content, Tour & Feedback */}
           <div className="md:col-span-3 space-y-2.5">
             <div className="text-xs font-semibold text-[#e2e8f0] mb-3">
-              İçerik, Tur &amp; Üye Sesi
+              {t('footer.contentAndTour')}
             </div>
             <ul className="space-y-2 text-sm">
               <li>
@@ -102,7 +102,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('blog')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Blog (Beslenme &amp; Antrenman)
+                  {t('footer.blog')}
                 </Link>
               </li>
               <li>
@@ -111,7 +111,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('virtual-tour')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  360° İnteraktif Sanal Tur
+                  {t('footer.virtualTour')}
                 </Link>
               </li>
               <li>
@@ -120,7 +120,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('gallery')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Salon Galerisi
+                  {t('footer.gallery')}
                 </Link>
               </li>
               <li>
@@ -129,7 +129,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('faq')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Sıkça Sorulan Sorular (SSS)
+                  {t('footer.faqFull')}
                 </Link>
               </li>
               <li>
@@ -138,7 +138,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('feedback')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Şikâyet, Öneri &amp; NPS Kutusu
+                  {t('footer.feedback')}
                 </Link>
               </li>
             </ul>
@@ -147,7 +147,7 @@ export default function Footer() {
           {/* Istanbul Local SEO Pages */}
           <div className="md:col-span-3 space-y-2.5">
             <div className="text-xs font-semibold text-[#e2e8f0] mb-3">
-              İstanbul Bölge Rehberleri
+              {t('footer.istanbulGuides')}
             </div>
             <ul className="space-y-2 text-sm">
               <li>
@@ -156,7 +156,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('local-seo')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Kadıköy Fitness Salonu
+                  {t('footer.guideKadikoy')}
                 </Link>
               </li>
               <li>
@@ -165,7 +165,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('local-seo')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Bağdat Caddesi Spor Salonu
+                  {t('footer.guideBagdat')}
                 </Link>
               </li>
               <li>
@@ -174,7 +174,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('local-seo')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Ataşehir Fitness Salonu
+                  {t('footer.guideAtasehir')}
                 </Link>
               </li>
               <li>
@@ -183,7 +183,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('local-seo')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Üsküdar &amp; Acıbadem Fitness
+                  {t('footer.guideUskudar')}
                 </Link>
               </li>
               <li>
@@ -192,7 +192,7 @@ export default function Footer() {
                   {...getPrefetchHandlers('local-seo')}
                   className="hover:text-[#00ff66] transition-colors"
                 >
-                  Beşiktaş – Kadıköy Spor Salonu
+                  {t('footer.guideBesiktas')}
                 </Link>
               </li>
             </ul>
