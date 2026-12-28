@@ -116,7 +116,7 @@ async function startServer() {
   );
   app.use(express.urlencoded({ extended: false }));
 
-  // Tek merkezli API rotaları (Vercel /api/* ile birebir aynı handler'lar)
+  // Tek merkezli API rotaları
   mountApiRoutes(app);
 
   if (!isProduction) {

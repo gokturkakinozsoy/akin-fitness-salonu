@@ -46,7 +46,7 @@ export async function captureServerException(
     level: 'error',
     environment: process.env.NODE_ENV || 'production',
     tags: {
-      runtime: 'vercel-api',
+      runtime: 'express-api',
       ...(context?.endpoint ? { endpoint: context.endpoint } : {}),
       ...(context?.tags || {}),
     },

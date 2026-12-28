@@ -18,7 +18,7 @@ function loadFirebaseAppletConfig(): FirebaseAppletConfig {
       return JSON.parse(fs.readFileSync(configPath, 'utf-8')) as FirebaseAppletConfig;
     }
   } catch {
-    // Vercel ortamında sadece environment variable kullanılıyorsa sessizce devam et
+    // Yalnızca environment variable kullanılıyorsa sessizce devam et
   }
   return {};
 }
@@ -180,8 +180,8 @@ function checkInMemoryIpBurst(ipHash: string): {
 }
 
 /**
- * Dağıtık IP hız sınırı: Upstash Redis / Vercel KV REST API yapılandırılmışsa
- * tüm serverless örnekler arasında paylaşılan atomik sayaç kullanır;
+ * Dağıtık IP hız sınırı: Upstash Redis / KV REST API yapılandırılmışsa
+ * tüm sunucu örnekleri arasında paylaşılan atomik sayaç kullanır;
  * yapılandırılmamışsa yerel bellek içi pencereye güvenli şekilde düşer.
  */
 export async function checkIpBurstLimit(req: any): Promise<{
