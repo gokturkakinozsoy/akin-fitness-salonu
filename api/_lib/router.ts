@@ -110,7 +110,7 @@ export function mountApiRoutes(app: Express): void {
   }
 
   // Bilinmeyen /api/* yollarının SPA fallback'e (index.html) düşmesini engelle
-  app.all('/api/*', (_req, res) => {
+  app.all('/api/{*splat}', (_req, res) => {
     res.status(404).json({ error: 'API uç noktası bulunamadı.' });
   });
 }

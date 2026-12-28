@@ -197,7 +197,7 @@ self.addEventListener('activate', (event) => {
 
     app.use(vite.middlewares);
 
-    app.get('*', async (req, res, next) => {
+    app.get('/{*splat}', async (req, res, next) => {
       try {
         const rawTemplate = fs.readFileSync(devIndexHtmlPath, 'utf-8');
         const transformed = await vite.transformIndexHtml(
@@ -250,7 +250,7 @@ self.addEventListener('activate', (event) => {
       })
     );
 
-    app.get('*', (req, res) => {
+    app.get('/{*splat}', (req, res) => {
       if (!fs.existsSync(indexHtmlPath)) {
         res
           .status(500)
