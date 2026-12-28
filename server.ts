@@ -25,6 +25,22 @@ const indexHtmlPath = path.join(distPath, 'index.html');
 const devIndexHtmlPath = path.join(ROOT_DIR, 'index.html');
 const faviconSvgPath = path.join(ROOT_DIR, 'public', 'favicon.svg');
 
+const PRODUCTION_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://apis.google.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https:",
+  "manifest-src 'self'",
+  "worker-src 'self' blob:",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebaseinstallations.googleapis.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://*.ingest.de.sentry.io wss://*.firebaseio.com",
+  "frame-src 'self' https://*.firebaseapp.com https://www.google.com/recaptcha/ https://www.youtube-nocookie.com https://www.youtube.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self' https://aistudio.google.com https://*.ai.studio",
+].join('; ');
+
 function resolveRequestOrigin(req: express.Request): string {
   const host = req.get('host');
   if (!host) return 'https://akinfitness.com';
@@ -36,14 +52,19 @@ function resolveRequestOrigin(req: express.Request): string {
 async function startServer() {
   const app = express();
 
-  // Ortak güvenlik başlıkları (AI Studio iframe uyumu için X-Frame-Options yalnızca vercel.json'da tutulur)
+  // Ortak güvenlik başlıkları (Google AI Studio barındırma: https://akin-fitness-salonu.ai.studio)
+  // X-Frame-Options kullanılmaz; AI Studio önizleme iframe'i için frame-ancestors ile sınırlandırılır.
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader(
       'Permissions-Policy',
-      'camera=(self), microphone=(), geolocation=(), payment=()'
+      'camera=(self), microphone=(), geolocation=(), payment=(), usb=()'
     );
+    if (isProduction) {
+      res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
+      res.setHeader('Content-Security-Policy', PRODUCTION_CSP);
+    }
     next();
   });
 

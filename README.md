@@ -10,9 +10,9 @@ Akın Fitness Salonu için geliştirilmiş tam kapsamlı spor salonu yönetim ve
 - **Yönlendirme & Veri Yönetimi:** `react-router-dom` (gerçek URL rotaları ve `/rutin/:id` derin bağlantıları), `@tanstack/react-query`
 - **Formlar & Doğrulama:** `react-hook-form`, `@hookform/resolvers/zod`, paylaşılan `zod` şemaları (`shared/schemas/workoutSchemas.ts`)
 - **Veritabanı & Kimlik Doğrulama:** Firebase Authentication + Cloud Firestore (`firestore.rules` ile rol bazlı erişim kontrolü; roller `/userRoles/{uid}` ve `/admins/{uid}` koleksiyonlarında profilden izole tutulur)
-- **Sunucu & API:** Vercel Serverless Functions (`api/ai/*`) + yerel geliştirme ve bağımsız Node üretimi için Express (`server.ts` -> `dist-server/server.js`)
+- **Sunucu & API:** Express (`server.ts` -> `dist-server/server.js`) — `api/` klasöründeki handler'lar `api/_lib/router.ts` ile tek merkezden bağlanır; Google AI Studio (Cloud Run) üzerinde yayınlanır
 - **Yapay Zekâ Güvenlik Katmanı:** `@google/genai`, ortam değişkeni tabanlı model (`GEMINI_MODEL`), atomik günlük/anlık kota kontrolü, sakatlık kısıtlarına karşı belirlenimci güvenlik filtresi ve tıbbi tavsiye uyarısı
-- **Hata İzleme & Hız Sınırı:** `@sentry/react` + sunucu Sentry raporlayıcısı (`api/_lib/sentry.ts`), yapılandırılmış AI olay günlüğü (`api/_lib/aiLogger.ts`), Upstash Redis / Vercel KV dağıtık IP hız sınırı
+- **Hata İzleme & Hız Sınırı:** `@sentry/react` + sunucu Sentry raporlayıcısı (`api/_lib/sentry.ts`), yapılandırılmış AI olay günlüğü (`api/_lib/aiLogger.ts`), Upstash Redis dağıtık IP hız sınırı
 - **PWA, Çevrimdışı Senkron, SEO, Erişilebilirlik & Çoklu Dil:** `vite-plugin-pwa` (Workbox çevrimdışı önbellek ve Firestore IndexedDB kalıcılığı + yerel antrenman kuyruğu), `i18next` (`TR` / `EN`), `sonner` toast bildirimleri, modal odak tuzağı / `Esc` desteği, `sitemap.xml`, `robots.txt`, `og-image.png`, rota bazlı HTML meta enjeksiyonu (`shared/seo/routeMeta.ts`) ve Schema.org `ExerciseGym` JSON-LD
 
 ---
@@ -108,25 +108,24 @@ firebase deploy --only firestore:rules,firestore:indexes
 
 ---
 
-## Üretim Derlemesi ve Dağıtım (Vercel & Node)
+## Üretim Derlemesi ve Dağıtım (Google AI Studio)
 
-### 1. Dağıtık Hız Sınırı (Upstash Redis / Vercel KV)
+Uygulama Google AI Studio üzerinde yayınlanır: **https://akin-fitness-salonu.ai.studio**
 
-Serverless fonksiyonlarda IP bazlı hız sınırının (`checkIpBurstLimit`) tüm örnekler arasında tutarlı çalışması için Upstash Redis veya Vercel KV veritabanı oluşturup `UPSTASH_REDIS_REST_URL` ve `UPSTASH_REDIS_REST_TOKEN` (veya `KV_REST_API_URL` / `KV_REST_API_TOKEN`) değişkenlerini tanımlayın. Tanımlanmadığında sistem yerel bellek yedeklemesine düşer.
+### 1. Dağıtık Hız Sınırı (Upstash Redis — isteğe bağlı)
 
-### 2. Vercel Üzerine Dağıtım
+IP bazlı hız sınırının (`checkIpBurstLimit`) birden fazla sunucu örneği arasında tutarlı çalışması için Upstash Redis veritabanı oluşturup `UPSTASH_REDIS_REST_URL` ve `UPSTASH_REDIS_REST_TOKEN` (veya `KV_REST_API_URL` / `KV_REST_API_TOKEN`) değişkenlerini tanımlayın. Tanımlanmadığında sistem yerel bellek yedeklemesine düşer.
 
-`vercel.json` dosyası şu güvenlik başlıklarını ve SPA yönlendirmelerini otomatik uygular:
-- `Content-Security-Policy` (Firebase, Google reCAPTCHA, YouTube video rehberleri ve Sentry izinleriyle)
-- `X-Frame-Options: DENY` ve `frame-ancestors 'none'`
+### 2. Google AI Studio Üzerinde Yayınlama
+
+1. Projeyi AI Studio **Build** modunda açın (GitHub senkronizasyonu ile bu depoyu bağlayabilirsiniz).
+2. **Publish / Deploy** panelinden `akin-fitness-salonu` alt alan adını seçin → `https://akin-fitness-salonu.ai.studio`.
+3. AI Studio gizli anahtarlarına (Secrets) `GEMINI_API_KEY`, `GEMINI_MODEL`, `APP_URL=https://akin-fitness-salonu.ai.studio` ve kullandığınız diğer değişkenleri (Upstash, Sentry, Resend, Stripe/iyzico vb.) ekleyin.
+4. Firebase Console → Authentication → Settings → **Authorized domains** listesine `akin-fitness-salonu.ai.studio` ekleyin.
+
+Üretimde Express sunucusu (`server.ts`) şu güvenlik başlıklarını uygular:
+- `Content-Security-Policy` (Firebase, Google reCAPTCHA, YouTube video rehberleri ve Sentry izinleriyle; `frame-ancestors` yalnızca AI Studio)
 - `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` (`camera=(self)`)
-
-```bash
-# Vercel CLI ile dağıtım
-npx vercel --prod
-```
-
-Vercel Dashboard -> Project Settings -> Environment Variables bölümüne `GEMINI_API_KEY`, `GEMINI_MODEL`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `APP_URL` ve isteğe bağlı Sentry DSN değerlerini eklemeyi unutmayın.
 
 ### 3. Bağımsız Node.js Üretim Derlemesi ve Çalıştırma
 
