@@ -290,7 +290,7 @@ function AppShell() {
           aria-label={t('common.scrollTop')}
           className={`fixed right-4 md:right-6 z-40 p-3 rounded-full bg-[#1a1d20]/90 border border-white/20 text-[#00ff66] shadow-2xl backdrop-blur hover:bg-[#00ff66] hover:text-[#121416] transition-all cursor-pointer animate-in fade-in ${
             nearFooterBottom
-              ? 'bottom-28 md:bottom-20'
+              ? 'bottom-36 md:bottom-20'
               : 'bottom-20 md:bottom-6'
           }`}
         >

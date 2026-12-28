@@ -16,9 +16,9 @@ export default function Footer() {
   return (
     <footer className="bg-[#121416] border-t border-white/[0.07] py-12 text-sm text-[#94a3b8]">
       <div className="max-w-[1200px] mx-auto px-6">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-10 pb-8 border-b border-white/[0.07]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-10 pb-8 border-b border-white/[0.07]">
           {/* Brand Column */}
-          <div className="md:col-span-4 space-y-4">
+          <div className="sm:col-span-2 lg:col-span-1 space-y-4">
             <div className="font-display text-2xl font-bold text-[#e2e8f0] tracking-wide">
               {t('brand.name')}
             </div>
@@ -32,17 +32,17 @@ export default function Footer() {
           </div>
 
           {/* Quick Menu */}
-          <div className="md:col-span-2 space-y-2.5">
-            <div className="text-xs font-semibold text-[#e2e8f0] mb-3">
+          <div className="space-y-2.5">
+            <div className="text-[11px] uppercase tracking-wider font-semibold text-[#e2e8f0]/90 mb-3.5">
               {t('footer.quickMenu')}
             </div>
-            <ul className="space-y-2 text-sm">
+            <ul className="space-y-2.5 text-sm leading-snug">
               <li>
                 <button
                   type="button"
                   onClick={() => navigate('/kesfet')}
                   {...getPrefetchHandlers('explore')}
-                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="block w-full text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('footer.exploreRoutines')}
                 </button>
@@ -52,7 +52,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigate('/ders-programi')}
                   {...getPrefetchHandlers('classes')}
-                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="block w-full text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('footer.classes')}
                 </button>
@@ -62,7 +62,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigate('/uyelik')}
                   {...getPrefetchHandlers('membership')}
-                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="block w-full text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('footer.membershipQr')}
                 </button>
@@ -72,7 +72,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigate('/beslenme')}
                   {...getPrefetchHandlers('nutrition')}
-                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="block w-full text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('nav.nutrition')}
                 </button>
@@ -82,7 +82,7 @@ export default function Footer() {
                   type="button"
                   onClick={() => navigateToPreRegister()}
                   {...getPrefetchHandlers('pre-register')}
-                  className="text-left hover:text-[#00ff66] transition-colors cursor-pointer"
+                  className="block w-full text-left hover:text-[#00ff66] transition-colors cursor-pointer"
                 >
                   {t('footer.preRegister')}
                 </button>
@@ -91,11 +91,11 @@ export default function Footer() {
           </div>
 
           {/* Content, Tour & Feedback */}
-          <div className="md:col-span-3 space-y-2.5">
-            <div className="text-xs font-semibold text-[#e2e8f0] mb-3">
+          <div className="space-y-2.5">
+            <div className="text-[11px] uppercase tracking-wider font-semibold text-[#e2e8f0]/90 mb-3.5">
               {t('footer.contentAndTour')}
             </div>
-            <ul className="space-y-2 text-sm">
+            <ul className="space-y-2.5 text-sm leading-snug">
               <li>
                 <Link
                   to="/blog"
@@ -145,11 +145,11 @@ export default function Footer() {
           </div>
 
           {/* Istanbul Local SEO Pages */}
-          <div className="md:col-span-3 space-y-2.5">
-            <div className="text-xs font-semibold text-[#e2e8f0] mb-3">
+          <div className="space-y-2.5">
+            <div className="text-[11px] uppercase tracking-wider font-semibold text-[#e2e8f0]/90 mb-3.5">
               {t('footer.istanbulGuides')}
             </div>
-            <ul className="space-y-2 text-sm">
+            <ul className="space-y-2.5 text-sm leading-snug">
               <li>
                 <Link
                   to="/kadikoy-fitness-salonu"
