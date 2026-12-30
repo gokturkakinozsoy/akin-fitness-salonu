@@ -7,6 +7,7 @@ import { PaymentCheckoutSchema } from '../../shared/schemas/workoutSchemas';
 import {
   createIyzicoCheckoutForm,
   createStripeCheckoutSession,
+  incrementPromoCouponUsageServerSide,
   resolveAuthoritativePaymentItem,
   resolveSafeAppOrigin,
 } from '../_lib/paymentGateways';
@@ -69,6 +70,16 @@ export default async function handler(req: any, res: any) {
 
   // %100 hediye çeki indirimi ile 0 TL net tutar oluştuğunda yönlendirmeden doğrudan onay döner
   if (authItem.item.amountTry === 0 && authItem.item.discountAmountTry > 0) {
+    if (authItem.item.couponCode) {
+      const redeemResult = await incrementPromoCouponUsageServerSide(
+        authItem.item.couponCode,
+        authUser.token
+      );
+      if (!redeemResult.ok) {
+        res.status(redeemResult.status).json({ error: redeemResult.error });
+        return;
+      }
+    }
     const voucherTxId = `voucher_${Date.now()}_${authUser.uid.slice(0, 6)}`;
     res.status(200).json({
       mode: 'free_redemption',

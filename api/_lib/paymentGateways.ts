@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import type { VerifiedAuthUser } from './aiHelpers';
 
 import {
@@ -299,6 +301,88 @@ export async function fetchPromoCouponFromFirestore(
   } catch {
     return null;
   }
+}
+
+export async function incrementPromoCouponUsageServerSide(
+  rawCode: string,
+  authToken: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const code = normalizePromoCode(rawCode);
+  if (!code || code.length < 3) {
+    return { ok: false, status: 400, error: 'Geçersiz kupon kodu.' };
+  }
+  const { projectId, databaseId } = getFirebaseProjectAndDb();
+  const baseUrl = getFirestoreBaseUrl();
+  if (!baseUrl || !projectId || !databaseId) {
+    return { ok: true };
+  }
+
+  const docUrl = `${baseUrl}/promoCoupons/${encodeURIComponent(code)}`;
+  const docPath = `projects/${projectId}/databases/${databaseId}/documents/promoCoupons/${code}`;
+  const commitUrl = `${baseUrl}:commit`;
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const getRes = await fetch(docUrl, {
+      headers: { Authorization: `Bearer ${authToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!getRes.ok) {
+      return { ok: false, status: 404, error: 'Kupon bulunamadı.' };
+    }
+    const doc = (await getRes.json()) as {
+      updateTime?: string;
+      fields?: Record<string, any>;
+    };
+    const f = doc.fields || {};
+    if (f.isActive?.booleanValue !== true) {
+      return { ok: false, status: 409, error: 'Bu kupon artık aktif değil.' };
+    }
+    const usedCount = Math.round(readFirestoreNum(f.usedCount));
+    const maxUses =
+      f.maxUses !== undefined ? Math.round(readFirestoreNum(f.maxUses)) : undefined;
+    if (maxUses !== undefined && maxUses > 0 && usedCount >= maxUses) {
+      return { ok: false, status: 409, error: 'Bu kuponun kullanım limiti doldu.' };
+    }
+
+    const commitRes = await fetch(commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: docPath,
+              fields: {
+                ...f,
+                usedCount: { integerValue: String(usedCount + 1) },
+              },
+            },
+            updateTransforms: [
+              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
+            currentDocument: doc.updateTime
+              ? { updateTime: doc.updateTime }
+              : { exists: true },
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+
+    if (commitRes.ok) {
+      return { ok: true };
+    }
+    if (commitRes.status === 409 || commitRes.status === 400) {
+      await new Promise((r) => setTimeout(r, 25 + attempt * 20));
+      continue;
+    }
+    return { ok: false, status: 502, error: 'Kupon kullanımı güncellenemedi.' };
+  }
+
+  return { ok: false, status: 409, error: 'Kupon eşzamanlı kullanım nedeniyle tükenmiş olabilir.' };
 }
 
 export async function fetchReferralCodeFromFirestore(
@@ -1055,6 +1139,141 @@ export async function retrieveAndVerifyIyzicoToken(params: {
         : undefined,
     cardBrand: detail.cardAssociation?.slice(0, 30),
   };
+}
+
+export async function applyStripeWebhookEventToFirestore(params: {
+  eventId?: string;
+  eventType: string;
+  action:
+    | 'subscription_renewed'
+    | 'dunning_payment_failed'
+    | 'subscription_cancelled'
+    | 'subscription_updated'
+    | 'checkout_completed'
+    | 'ignored';
+  userId?: string;
+  subscriptionId?: string;
+  attemptCount?: number;
+  failureReason?: string;
+}): Promise<{ persisted: boolean; reason?: string; duplicate?: boolean }> {
+  if (params.action === 'ignored') {
+    return { persisted: false, reason: 'ignored_event' };
+  }
+  const { projectId: firebaseProjectId, databaseId: firestoreDatabaseId } =
+    getFirebaseProjectAndDb();
+  const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!rawServiceAccount || !firebaseProjectId) {
+    return { persisted: false, reason: 'FIREBASE_SERVICE_ACCOUNT_JSON_MISSING' };
+  }
+
+  let parsedSa: { project_id?: string; client_email?: string; private_key?: string };
+  try {
+    parsedSa = JSON.parse(rawServiceAccount);
+    if (!parsedSa.client_email || !parsedSa.private_key) {
+      return { persisted: false, reason: 'INVALID_SERVICE_ACCOUNT' };
+    }
+  } catch {
+    return { persisted: false, reason: 'INVALID_SERVICE_ACCOUNT' };
+  }
+
+  const appName = 'akin-webhook-admin';
+  const app = getApps().some((a) => a.name === appName)
+    ? getApp(appName)
+    : initializeApp(
+        {
+          credential: cert({
+            projectId: parsedSa.project_id || firebaseProjectId,
+            clientEmail: parsedSa.client_email,
+            privateKey: parsedSa.private_key.replace(/\\n/g, '\n'),
+          }),
+          projectId: parsedSa.project_id || firebaseProjectId,
+        },
+        appName
+      );
+
+  const db = getFirestore(app, firestoreDatabaseId);
+
+  if (params.eventId) {
+    const eventRef = db.collection('stripeWebhookEvents').doc(params.eventId);
+    const existing = await eventRef.get();
+    if (existing.exists) {
+      return { persisted: false, duplicate: true };
+    }
+    await eventRef.set({
+      eventType: params.eventType,
+      action: params.action,
+      processedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  let targetMembershipRef: FirebaseFirestore.DocumentReference | null = null;
+  if (params.userId) {
+    const directRef = db
+      .collection('users')
+      .doc(params.userId)
+      .collection('memberships')
+      .doc(params.userId);
+    const snap = await directRef.get();
+    if (snap.exists) {
+      targetMembershipRef = directRef;
+    }
+  }
+
+  if (!targetMembershipRef && params.subscriptionId) {
+    const q = await db
+      .collectionGroup('memberships')
+      .where('providerSubscriptionId', '==', params.subscriptionId)
+      .limit(1)
+      .get();
+    if (!q.empty) {
+      targetMembershipRef = q.docs[0].ref;
+    }
+  }
+
+  if (!targetMembershipRef) {
+    return { persisted: false, reason: 'membership_not_found' };
+  }
+
+  const todayStr = new Date(Date.now() + 3 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  if (params.action === 'dunning_payment_failed') {
+    await targetMembershipRef.update({
+      billingStatus: 'odeme_basarisiz',
+      failedPaymentCount:
+        typeof params.attemptCount === 'number' && params.attemptCount > 0
+          ? params.attemptCount
+          : FieldValue.increment(1),
+      lastPaymentFailureReason: (params.failureReason || 'Ödeme tahsil edilemedi.').slice(0, 240),
+      lastPaymentFailureAt: todayStr,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { persisted: true };
+  }
+
+  if (params.action === 'subscription_renewed') {
+    await targetMembershipRef.update({
+      status: 'aktif',
+      billingStatus: 'aktif',
+      failedPaymentCount: 0,
+      lastPaymentFailureReason: '',
+      lastPaymentFailureAt: '',
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { persisted: true };
+  }
+
+  if (params.action === 'subscription_cancelled') {
+    await targetMembershipRef.update({
+      billingStatus: 'iptal_edildi',
+      autoRenew: false,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { persisted: true };
+  }
+
+  return { persisted: false, reason: 'no_mutation_needed' };
 }
 
 export function verifyStripeWebhookSignature(params: {

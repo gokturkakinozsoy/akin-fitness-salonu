@@ -103,7 +103,7 @@ export function applyCorsHeaders(req: any, res: any, methods: string): boolean {
     if (isAllowed) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-    } else if (req.method === 'OPTIONS') {
+    } else {
       res.status(403).json({ error: 'İzin verilmeyen kaynak.' });
       return false;
     }
@@ -115,8 +115,10 @@ export function applyCorsHeaders(req: any, res: any, methods: string): boolean {
 }
 
 function getClientIpHash(req: any): string {
+  const trustProxyEnabled = Boolean(
+    req.app?.get?.('trust proxy') || process.env.K_SERVICE
+  );
   const rawForwarded = req.headers?.['x-forwarded-for'];
-  const realIp = req.headers?.['x-real-ip'];
   const firstForwarded =
     typeof rawForwarded === 'string'
       ? rawForwarded.split(',')[0]?.trim()
@@ -124,8 +126,8 @@ function getClientIpHash(req: any): string {
       ? rawForwarded[0]?.trim()
       : '';
   const clientIp =
-    (typeof realIp === 'string' && realIp.trim()) ||
-    firstForwarded ||
+    (typeof req.ip === 'string' && req.ip) ||
+    (trustProxyEnabled && firstForwarded) ||
     req.socket?.remoteAddress ||
     'unknown';
 
@@ -218,6 +220,7 @@ export async function checkIpBurstLimit(req: any): Promise<{
         ['EXPIRE', redisKey, ttlSec, 'NX'],
         ['TTL', redisKey],
       ]),
+      signal: AbortSignal.timeout(2000),
     });
 
     if (!response.ok) {

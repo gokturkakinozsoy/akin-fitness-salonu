@@ -605,9 +605,6 @@ export default function MembershipPage() {
             },
             { ...pricingOptions, netAmountTry: 0 }
           );
-          if (pricing.appliedCouponCode) {
-            void incrementPromoCouponUsage(pricing.appliedCouponCode);
-          }
           if (pricing.appliedReferralCode) {
             void claimReferralRewardOnPurchase({
               inviteeUid: currentUser.uid,
@@ -654,12 +651,14 @@ export default function MembershipPage() {
       }
       setReceiptModalPayment(result.payment);
       showToast(
-        t('membership.purchaseSuccessToast', {
-          type: t(`admin.memberships.txTypes.${result.transactionType}`, {
-            defaultValue: result.transactionType,
-          }),
-          date: formatTurkishDate(result.endDate, locale),
-        })
+        result.payment.status === 'beklemede'
+          ? 'Ödeme talebiniz alındı; yönetici onayından sonra üyeliğiniz aktifleşecektir.'
+          : t('membership.purchaseSuccessToast', {
+              type: t(`admin.memberships.txTypes.${result.transactionType}`, {
+                defaultValue: result.transactionType,
+              }),
+              date: formatTurkishDate(result.endDate, locale),
+            })
       );
     } catch (error) {
       setActionError(

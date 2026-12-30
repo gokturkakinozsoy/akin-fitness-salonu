@@ -1,4 +1,7 @@
-import { verifyStripeWebhookSignature } from '../_lib/paymentGateways';
+import {
+  applyStripeWebhookEventToFirestore,
+  verifyStripeWebhookSignature,
+} from '../_lib/paymentGateways';
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
@@ -76,12 +79,29 @@ export default async function handler(req: any, res: any) {
     action = 'checkout_completed';
   }
 
+  const subscriptionId =
+    obj?.subscription ||
+    (eventType.startsWith('customer.subscription.') ? obj?.id : undefined);
+
+  const persistence = await applyStripeWebhookEventToFirestore({
+    eventId: event?.id,
+    eventType,
+    action,
+    userId: obj?.metadata?.userId,
+    subscriptionId,
+    attemptCount: obj?.attempt_count,
+    failureReason: obj?.last_payment_error?.message,
+  });
+
   res.status(200).json({
     received: true,
     eventType,
     action,
-    subscriptionId: obj?.subscription || (eventType.startsWith('customer.subscription.') ? obj?.id : undefined),
+    subscriptionId,
     attemptCount: obj?.attempt_count,
     failureReason: obj?.last_payment_error?.message,
+    persisted: persistence.persisted,
+    ...(persistence.duplicate ? { duplicate: true } : {}),
+    ...(persistence.reason ? { persistenceReason: persistence.reason } : {}),
   });
 }

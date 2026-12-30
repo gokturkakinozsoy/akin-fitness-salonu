@@ -246,6 +246,79 @@ export async function purchaseOrRenewMembership({
   const eArchiveEttn =
     posMeta?.eArchiveEttn?.slice(0, 64) || eArchiveMeta.eArchiveEttn;
   const paymentProvider: PaymentProviderMode = posMeta?.paymentProvider || 'manual';
+  const isUnverifiedManualPaidAttempt =
+    paymentProvider === 'manual' && netAmountTry > 0 && !reviewedByAdminName;
+
+  if (isUnverifiedManualPaidAttempt) {
+    // Havale / EFT veya vezne talebi yönetici onayı olmadan doğrudan aktif üyelik / ödenmiş makbuz üretemez
+    const pendingPayload: Record<string, unknown> = {
+      userId,
+      memberName: safeName,
+      packageId: selectedPackage.packageId,
+      packageName: selectedPackage.name.slice(0, 80),
+      durationMonths: selectedPackage.durationMonths,
+      amountTry: netAmountTry,
+      originalAmountTry,
+      discountAmountTry,
+      pricingTier,
+      installmentCount,
+      monthlyInstallmentTry,
+      autoRenew,
+      paymentMethod,
+      transactionType,
+      periodStart,
+      periodEnd: endDate,
+      status: 'beklemede',
+      dueDate: todayStr,
+      paymentProvider: 'manual',
+      receiptNumber,
+      eArchiveInvoiceNo,
+      eArchiveEttn,
+      createdAt: serverTimestamp(),
+    };
+    if (pricingOptions?.couponCode) {
+      pendingPayload.couponCode = pricingOptions.couponCode.slice(0, 32);
+    }
+    if (pricingOptions?.referralCodeUsed) {
+      pendingPayload.referralCodeUsed = pricingOptions.referralCodeUsed.slice(0, 32);
+    }
+    const pendingBatch = writeBatch(db);
+    pendingBatch.set(paymentRef, pendingPayload);
+    await pendingBatch.commit();
+    return {
+      startDate,
+      endDate,
+      transactionType,
+      payment: {
+        id: paymentId,
+        userId,
+        memberName: safeName,
+        packageId: selectedPackage.packageId,
+        packageName: selectedPackage.name.slice(0, 80),
+        durationMonths: selectedPackage.durationMonths,
+        amountTry: netAmountTry,
+        originalAmountTry,
+        discountAmountTry,
+        couponCode: pricingOptions?.couponCode?.slice(0, 32),
+        pricingTier,
+        referralCodeUsed: pricingOptions?.referralCodeUsed?.slice(0, 32),
+        installmentCount,
+        monthlyInstallmentTry,
+        autoRenew,
+        paymentMethod,
+        transactionType,
+        periodStart,
+        periodEnd: endDate,
+        status: 'beklemede',
+        dueDate: todayStr,
+        paymentProvider: 'manual',
+        receiptNumber,
+        eArchiveInvoiceNo,
+        eArchiveEttn,
+        createdAt: { seconds: Math.floor(Date.now() / 1000) },
+      },
+    };
+  }
 
   const paymentWritePayload: Record<string, unknown> = {
     userId,

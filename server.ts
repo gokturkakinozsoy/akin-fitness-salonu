@@ -51,6 +51,9 @@ function resolveRequestOrigin(req: express.Request): string {
 
 async function startServer() {
   const app = express();
+  if (isProduction) {
+    app.set('trust proxy', 1);
+  }
 
   // Ortak güvenlik başlıkları
   app.use((_req, res, next) => {

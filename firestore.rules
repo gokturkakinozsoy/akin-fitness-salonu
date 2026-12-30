@@ -933,10 +933,32 @@ service cloud.firestore {
           && (
             isAdmin() || (
               incoming().userId == request.auth.uid
-              && incoming().status == 'ödendi'
               && (
                 matchesConfiguredPackage(incoming().packageId, incoming().durationMonths, incoming().amountTry) ||
                 matchesDiscountedPackage(incoming().packageId, incoming().durationMonths, incoming().amountTry, incoming())
+              )
+              && (
+                incoming().status == 'beklemede' ||
+                (
+                  incoming().status == 'ödendi'
+                  && 'paymentProvider' in incoming()
+                  && 'providerTransactionId' in incoming()
+                  && incoming().providerTransactionId is string
+                  && incoming().providerTransactionId.size() >= 6
+                  && 'receiptNumber' in incoming()
+                  && incoming().receiptNumber is string
+                  && incoming().receiptNumber.size() >= 6
+                  && (
+                    incoming().paymentProvider in ['stripe', 'iyzico'] ||
+                    (
+                      incoming().paymentProvider == 'manual'
+                      && incoming().amountTry == 0
+                      && 'couponCode' in incoming()
+                      && incoming().couponCode != ''
+                      && incoming().providerTransactionId.matches('^voucher_.*')
+                    )
+                  )
+                )
               )
             )
           );
