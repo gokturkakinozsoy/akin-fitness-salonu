@@ -23,6 +23,7 @@ import type {
   MuscleGroup,
   RoutineCategory,
   SharedRoutineDoc,
+  WorkoutLogDoc,
 } from '../../types/fitness';
 import type { NewWorkoutLogInput } from '../../hooks/useWorkoutLogs';
 import { getTodayDateString } from '../../hooks/useWorkoutLogs';
@@ -43,6 +44,7 @@ import WorkoutCompletionSummaryCard from './tools/WorkoutCompletionSummaryCard';
 interface WorkoutFocusModeModalProps {
   isOpen: boolean;
   routine?: SharedRoutineDoc | null;
+  previousLogs?: WorkoutLogDoc[];
   saving?: boolean;
   weeklyStreak?: number;
   athleteName?: string;
@@ -95,6 +97,7 @@ function formatClock(totalSeconds: number): string {
 export default function WorkoutFocusModeModal({
   isOpen,
   routine,
+  previousLogs = [],
   saving = false,
   weeklyStreak = 0,
   athleteName,
@@ -852,9 +855,28 @@ export default function WorkoutFocusModeModal({
 
               {/* Kayıt Bilgileri */}
               <div className="bg-[#121416] border border-white/[0.08] rounded-xl p-4 space-y-3">
-                <div className="text-xs font-semibold text-[#e2e8f0] inline-flex items-center gap-1.5">
-                  <Dumbbell className="w-3.5 h-3.5 text-[#00ff66]" />
-                  <span>{t('workouts.focus.logDetailsTitle')}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[#e2e8f0] inline-flex items-center gap-1.5">
+                    <Dumbbell className="w-3.5 h-3.5 text-[#00ff66]" />
+                    <span>{t('workouts.focus.logDetailsTitle')}</span>
+                  </div>
+                  {(() => {
+                    const normalizedTitle = title.trim().toLowerCase();
+                    const prev = previousLogs.find(
+                      (l) =>
+                        (routine?.id && l.routineId === routine.id) ||
+                        (normalizedTitle &&
+                          l.routineTitle.trim().toLowerCase() === normalizedTitle) ||
+                        (l.muscleGroup && l.muscleGroup === muscleGroup)
+                    );
+                    if (!prev) return null;
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-[11px] font-medium text-amber-300">
+                        <Clock className="w-3 h-3" />
+                        Önceki ({prev.performedDate}): {prev.weightKg}kg × {prev.completedSets} set
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                   <div className="sm:col-span-5">

@@ -29,6 +29,7 @@ import GoalAndFrequencyRow from './analytics/GoalAndFrequencyRow';
 import StrengthAndVolumeCard from './analytics/StrengthAndVolumeCard';
 import PersonalRecordsAndBadgesRow from './analytics/PersonalRecordsAndBadgesRow';
 import BodyCompositionAndMuscleRow from './analytics/BodyCompositionAndMuscleRow';
+import MuscleHeatMapCard from './analytics/MuscleHeatMapCard';
 import MonthlyProgressReportCard from './analytics/MonthlyProgressReportCard';
 
 interface PerformanceAnalyticsSectionProps {
@@ -353,6 +354,8 @@ export default function PerformanceAnalyticsSection({
         personalRecords={personalRecords}
         workoutBadges={workoutBadges}
       />
+
+      <MuscleHeatMapCard logs={logs} />
 
       <BodyCompositionAndMuscleRow
         weightLogs={weightLogs}

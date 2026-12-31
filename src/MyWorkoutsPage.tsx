@@ -603,6 +603,7 @@ function MyWorkoutsContent({ user }: { user: User }) {
       <WorkoutFocusModeModal
         isOpen={focusModeOpen}
         routine={focusModeRoutine}
+        previousLogs={workoutLogs}
         saving={logSaving}
         weeklyStreak={workoutStats.weeklyStreak}
         athleteName={user.displayName || undefined}
