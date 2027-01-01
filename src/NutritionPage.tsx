@@ -22,6 +22,7 @@ import {
 } from './utils/membershipHelpers';
 import { getGoalNutritionTemplate } from './utils/nutritionHelpers';
 import NutritionDailyOverview from './components/nutrition/NutritionDailyOverview';
+import DailyGoalRingsCard from './components/nutrition/DailyGoalRingsCard';
 import DietAllergyAndWaterReminderBar from './components/nutrition/DietAllergyAndWaterReminderBar';
 import MealLoggerSection from './components/nutrition/MealLoggerSection';
 import WeeklyNutritionSummarySection from './components/nutrition/WeeklyNutritionSummarySection';
@@ -170,6 +171,16 @@ export default function NutritionPage() {
               {guestTemplate.subtitle} · {guestTemplate.macroFocus}
             </p>
 
+            <DailyGoalRingsCard
+              calories={Math.round(defaultRecommended.dailyCalorieTarget * 0.68)}
+              calorieTarget={defaultRecommended.dailyCalorieTarget}
+              proteinG={Math.round(defaultRecommended.proteinTargetG * 0.72)}
+              proteinTargetG={defaultRecommended.proteinTargetG}
+              waterMl={1500}
+              waterTargetMl={defaultRecommended.waterTargetMl}
+              isPreview
+            />
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {guestTemplate.sampleMeals.map((meal, idx) => (
                 <div
@@ -309,7 +320,17 @@ export default function NutritionPage() {
             <div className="lg:col-span-4 h-52 rounded-xl bg-[#16191c] border border-white/10 animate-pulse" />
           </div>
         ) : (
-          <NutritionDailyOverview
+          <>
+            <DailyGoalRingsCard
+              calories={dailyTotals.calories}
+              calorieTarget={effectiveTargets.dailyCalorieTarget}
+              proteinG={dailyTotals.proteinG}
+              proteinTargetG={effectiveTargets.proteinTargetG}
+              waterMl={dailyWaterMl}
+              waterTargetMl={effectiveTargets.waterTargetMl}
+              onQuickAddWater={(ml) => void adjustWater(ml, selectedDate)}
+            />
+            <NutritionDailyOverview
             targets={effectiveTargets}
             recommendedTargets={defaultRecommended}
             hasCustomTarget={hasCustomTarget}
@@ -329,6 +350,7 @@ export default function NutritionPage() {
             onAdjustWater={adjustWater}
             onSetWaterAmount={setWaterAmount}
           />
+          </>
         )}
 
         {/* Diyet/Alerji Filtreleri & Su Hatırlatıcısı */}

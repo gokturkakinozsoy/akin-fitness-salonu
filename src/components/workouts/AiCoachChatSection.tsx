@@ -517,6 +517,21 @@ export default function AiCoachChatSection({
             <Flame className="w-3.5 h-3.5 text-amber-400" />
             <span>Planı Hafiflet (Deload)</span>
           </button>
+
+          <button
+            type="button"
+            disabled={sending}
+            onClick={() =>
+              void triggerCoachRequest(
+                'chat',
+                'Bugün omuz ağrım var, omuzu zorlamayan hangi alternatif egzersizleri yapabilirim?'
+              )
+            }
+            className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#121416] border border-white/[0.1] hover:border-sky-400 text-xs font-semibold text-[#e2e8f0] hover:text-sky-300 transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+            <span>Omuz Ağrım Var · Alternatif</span>
+          </button>
         </div>
 
         {routines.length > 0 && (

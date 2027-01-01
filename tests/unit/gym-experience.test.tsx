@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import GuestPassCard from '../../src/components/membership/GuestPassCard';
 import MuscleHeatMapCard from '../../src/components/workouts/analytics/MuscleHeatMapCard';
+import DailyGoalRingsCard from '../../src/components/nutrition/DailyGoalRingsCard';
 import type { WorkoutLogDoc } from '../../src/types/fitness';
 
 describe('GuestPassCard', () => {
@@ -62,5 +63,31 @@ describe('MuscleHeatMapCard', () => {
     expect(screen.getByText(/Göğüs \(4\)/)).toBeInTheDocument();
     expect(screen.getByText(/Bacak \(5\)/)).toBeInTheDocument();
     expect(screen.getByText('320')).toBeInTheDocument();
+  });
+});
+
+describe('DailyGoalRingsCard', () => {
+  it('renders calorie, protein, water rings and triggers quick water add', () => {
+    let addedMl = 0;
+    render(
+      <DailyGoalRingsCard
+        calories={1500}
+        calorieTarget={2000}
+        proteinG={105}
+        proteinTargetG={140}
+        waterMl={1250}
+        waterTargetMl={2500}
+        onQuickAddWater={(ml) => {
+          addedMl += ml;
+        }}
+      />
+    );
+
+    expect(screen.getAllByText('%75')).toHaveLength(2);
+    expect(screen.getByText('%50')).toBeInTheDocument();
+
+    const addBtn = screen.getByRole('button', { name: /\+250 ml/i });
+    fireEvent.click(addBtn);
+    expect(addedMl).toBe(250);
   });
 });
