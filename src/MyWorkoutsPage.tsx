@@ -32,6 +32,7 @@ import { applyProgressiveOverloadToRoutine } from './utils/progressiveOverload';
 import DailyWaterWidget from './components/nutrition/DailyWaterWidget';
 import AiCoachChatSection from './components/workouts/AiCoachChatSection';
 import WorkoutTrackerSection from './components/workouts/WorkoutTrackerSection';
+import OfflineRoutineCacheBanner from './components/workouts/OfflineRoutineCacheBanner';
 import PerformanceAnalyticsSection from './components/workouts/PerformanceAnalyticsSection';
 import BodyAnalysisHubSection from './components/workouts/BodyAnalysisHubSection';
 import MemberCoachingSection from './components/workouts/MemberCoachingSection';
@@ -385,6 +386,8 @@ function MyWorkoutsContent({ user }: { user: User }) {
             </button>
           </div>
         </div>
+
+        <OfflineRoutineCacheBanner userId={user.uid} routines={routines} />
 
         <div id="workout-tracker-anchor">
           <WorkoutTrackerSection

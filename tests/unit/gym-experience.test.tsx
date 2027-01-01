@@ -5,7 +5,8 @@ import '@testing-library/jest-dom/vitest';
 import GuestPassCard from '../../src/components/membership/GuestPassCard';
 import MuscleHeatMapCard from '../../src/components/workouts/analytics/MuscleHeatMapCard';
 import DailyGoalRingsCard from '../../src/components/nutrition/DailyGoalRingsCard';
-import type { WorkoutLogDoc } from '../../src/types/fitness';
+import OfflineRoutineCacheBanner from '../../src/components/workouts/OfflineRoutineCacheBanner';
+import type { SharedRoutineDoc, WorkoutLogDoc } from '../../src/types/fitness';
 
 describe('GuestPassCard', () => {
   beforeEach(() => {
@@ -89,5 +90,38 @@ describe('DailyGoalRingsCard', () => {
     const addBtn = screen.getByRole('button', { name: /\+250 ml/i });
     fireEvent.click(addBtn);
     expect(addedMl).toBe(250);
+  });
+});
+
+describe('OfflineRoutineCacheBanner', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('caches routines to localStorage and displays offline status', () => {
+    const sampleRoutines: SharedRoutineDoc[] = [
+      {
+        id: 'r1',
+        userId: 'u1',
+        authorName: 'Test Üye',
+        title: 'Push Day A',
+        category: 'Kuvvet',
+        targetDays: 3,
+        equipments: ['Bench Press'],
+        durationMin: 45,
+        status: 'yayında',
+        steps: ['Bench Press 4x10', 'Overhead Press 3x10'],
+      },
+    ];
+
+    render(<OfflineRoutineCacheBanner userId="u1" routines={sampleRoutines} />);
+
+    expect(
+      screen.getByText(/1 antrenman programı cihaz önbelleğinde/i)
+    ).toBeInTheDocument();
+
+    const stored = JSON.parse(localStorage.getItem('akin_offline_routines_u1') || '[]');
+    expect(stored).toHaveLength(1);
+    expect(stored[0].title).toBe('Push Day A');
   });
 });
