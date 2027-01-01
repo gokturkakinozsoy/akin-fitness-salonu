@@ -54,7 +54,8 @@ const DAYS_ORDER: Array<'Tümü' | GymDayOfWeek> = [
 
 export default function ClassesPage() {
   const { t, i18n } = useTranslation();
-  const locale = i18n.language?.startsWith('en') ? 'en-US' : 'tr-TR';
+  const isEn = i18n.language?.startsWith('en');
+  const locale = isEn ? 'en-US' : 'tr-TR';
   const navigate = useNavigate();
   const { currentUser } = useAuth();
   const gymStatus = useOptionalGymStatus();
@@ -538,8 +539,20 @@ export default function ClassesPage() {
                           defaultValue: cls.level,
                         })}
                       </span>
-                      <span className="text-[#94a3b8] tabular-nums">
-                        {cls.durationMin} {t('classes.minutesUnit')}
+                      <span className="text-[#94a3b8] tabular-nums flex items-center gap-1.5">
+                        {!isFull && remaining <= 3 && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
+                            {isEn ? `Last ${remaining} spots` : `Son ${remaining} yer`}
+                          </span>
+                        )}
+                        {isFull && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-500/15 border border-red-500/40 text-red-300 text-[10px] font-bold">
+                            {isEn ? 'Full · Waitlist' : 'Dolu · Bekleme Listesi'}
+                          </span>
+                        )}
+                        <span>
+                          {cls.durationMin} {t('classes.minutesUnit')}
+                        </span>
                       </span>
                     </div>
 

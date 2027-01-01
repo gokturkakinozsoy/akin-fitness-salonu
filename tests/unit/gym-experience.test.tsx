@@ -1,0 +1,66 @@
+import React from 'react';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import GuestPassCard from '../../src/components/membership/GuestPassCard';
+import MuscleHeatMapCard from '../../src/components/workouts/analytics/MuscleHeatMapCard';
+import type { WorkoutLogDoc } from '../../src/types/fitness';
+
+describe('GuestPassCard', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('creates a single-use guest trial pass and marks it used', () => {
+    render(<GuestPassCard userId="test-user-1" />);
+
+    const input = screen.getByPlaceholderText(/Misafirin adı soyadı/i);
+    fireEvent.change(input, { target: { value: 'Ahmet Yılmaz' } });
+    fireEvent.submit(input.closest('form')!);
+
+    expect(screen.getByText('Ahmet Yılmaz')).toBeInTheDocument();
+    expect(screen.getByText(/AKIN-MISAFIR-/)).toBeInTheDocument();
+    expect(screen.getByText('Aktif')).toBeInTheDocument();
+
+    const markUsedBtn = screen.getByRole('button', { name: 'Kullanıldı' });
+    fireEvent.click(markUsedBtn);
+
+    expect(screen.getByText('Kullanıldı')).toBeInTheDocument();
+  });
+});
+
+describe('MuscleHeatMapCard', () => {
+  it('aggregates last 7 days workout sets and volume by muscle group', () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const logs: WorkoutLogDoc[] = [
+      {
+        id: 'w1',
+        userId: 'u1',
+        routineTitle: 'Bench Press',
+        category: 'Kuvvet',
+        muscleGroup: 'Göğüs',
+        completedSets: 4,
+        weightKg: 80,
+        durationMin: 45,
+        performedDate: today,
+      },
+      {
+        id: 'w2',
+        userId: 'u1',
+        routineTitle: 'Squat',
+        category: 'Kuvvet',
+        muscleGroup: 'Bacak',
+        completedSets: 5,
+        weightKg: 100,
+        durationMin: 50,
+        performedDate: today,
+      },
+    ];
+
+    render(<MuscleHeatMapCard logs={logs} />);
+
+    expect(screen.getByText(/Göğüs \(4\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Bacak \(5\)/)).toBeInTheDocument();
+    expect(screen.getByText('320')).toBeInTheDocument();
+  });
+});

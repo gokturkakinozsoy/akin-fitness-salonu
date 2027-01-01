@@ -41,11 +41,33 @@ export default function CurrentMembershipStatusCard({
 }: CurrentMembershipStatusCardProps) {
   const { t } = useTranslation();
   const [freezeReasonInput, setFreezeReasonInput] = useState('');
+  const [freezeStartDate, setFreezeStartDate] = useState(() => {
+    const d = new Date();
+    return d.toISOString().slice(0, 10);
+  });
+  const [freezeEndDate, setFreezeEndDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    return d.toISOString().slice(0, 10);
+  });
   const [showFreezeForm, setShowFreezeForm] = useState(false);
+
+  const freezeDaysCount = (() => {
+    if (!freezeStartDate || !freezeEndDate) return 0;
+    const start = new Date(freezeStartDate);
+    const end = new Date(freezeEndDate);
+    const diff = Math.ceil((end.getTime() - start.getTime()) / 86400000);
+    return diff > 0 ? diff : 0;
+  })();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onFreezeSubmit(freezeReasonInput);
+    const rangeNote =
+      freezeStartDate && freezeEndDate
+        ? `[${freezeStartDate} → ${freezeEndDate}${freezeDaysCount > 0 ? ` (${freezeDaysCount} gün)` : ''}] `
+        : '';
+    const finalReason = `${rangeNote}${freezeReasonInput.trim()}`.trim();
+    await onFreezeSubmit(finalReason);
     setShowFreezeForm(false);
     setFreezeReasonInput('');
   };
@@ -253,6 +275,46 @@ export default function CurrentMembershipStatusCard({
               onSubmit={handleSubmit}
               className="p-4 rounded-lg bg-[#121416] border border-white/[0.08] space-y-3"
             >
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="freeze-start"
+                    className="block text-[11px] text-[#94a3b8] mb-1"
+                  >
+                    Başlangıç Tarihi
+                  </label>
+                  <input
+                    id="freeze-start"
+                    type="date"
+                    value={freezeStartDate}
+                    onChange={(e) => setFreezeStartDate(e.target.value)}
+                    required
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-white/[0.1] text-xs text-[#e2e8f0] focus:outline-none focus:border-[#00ff66]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="freeze-end"
+                    className="block text-[11px] text-[#94a3b8] mb-1"
+                  >
+                    Bitiş Tarihi
+                  </label>
+                  <input
+                    id="freeze-end"
+                    type="date"
+                    min={freezeStartDate}
+                    value={freezeEndDate}
+                    onChange={(e) => setFreezeEndDate(e.target.value)}
+                    required
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#1a1d20] border border-white/[0.1] text-xs text-[#e2e8f0] focus:outline-none focus:border-[#00ff66]"
+                  />
+                </div>
+              </div>
+              {freezeDaysCount > 0 && (
+                <p className="text-[11px] text-sky-300 font-medium">
+                  Seçilen dondurma süresi: {freezeDaysCount} gün
+                </p>
+              )}
               <label
                 htmlFor="freeze-reason"
                 className="block text-xs font-medium text-[#e2e8f0]"

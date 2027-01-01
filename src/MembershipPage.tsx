@@ -46,6 +46,7 @@ import MemberQrPassCard from './components/membership/MemberQrPassCard';
 import MembershipReminderBanner from './components/membership/MembershipReminderBanner';
 import PaymentRecoveryBanner from './components/membership/PaymentRecoveryBanner';
 import ReferralProgramCard from './components/membership/ReferralProgramCard';
+import GuestPassCard from './components/membership/GuestPassCard';
 import CurrentMembershipStatusCard from './components/membership/CurrentMembershipStatusCard';
 import MembershipPackagesGridCard from './components/membership/MembershipPackagesGridCard';
 import MemberPaymentsAndCheckInsRow from './components/membership/MemberPaymentsAndCheckInsRow';
@@ -998,18 +999,21 @@ export default function MembershipPage() {
           />
 
           {currentUser && (
-            <ReferralProgramCard
-              myCode={myReferralCode}
-              invitedFriends={invitedFriends}
-              incomingReferral={incomingReferral}
-              loading={referralLoading}
-              onGenerateCode={handleGenerateReferralCode}
-              onApplyIncomingCode={(code) => {
-                setPromoCodeInput(code);
-                void handleApplyPromoCode(code);
-                scrollToPackages();
-              }}
-            />
+            <>
+              <ReferralProgramCard
+                myCode={myReferralCode}
+                invitedFriends={invitedFriends}
+                incomingReferral={incomingReferral}
+                loading={referralLoading}
+                onGenerateCode={handleGenerateReferralCode}
+                onApplyIncomingCode={(code) => {
+                  setPromoCodeInput(code);
+                  void handleApplyPromoCode(code);
+                  scrollToPackages();
+                }}
+              />
+              <GuestPassCard userId={currentUser.uid} />
+            </>
           )}
 
           {currentUser ? (
